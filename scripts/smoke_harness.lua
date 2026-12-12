@@ -721,6 +721,11 @@ do
     check(Cl.spawnsNothing("parkingstall"), "機率小於 1 時引擎讀成 0（rawgetInt），仍算不生")
     Cl.setParam("parkingstall", "chanceToSpawnBurnt", 5)
     check(Cl.spawnsNothing("parkingstall"), "明寫燒毀車機率但 normalburnt／specialburnt 都沒車（假分布沒有這兩區）時仍算不生")
+    local bz = Cl.data.base.zones
+    bz.normalburnt = { vehicles = bz.police.vehicles, params = {}, aliases = {} } -- 暫時補一張有車的燒毀車清單
+    Cl.setParam("parkingstall", "chanceToSpawnBurnt", 6) -- 經 touched 讓 effective 重算
+    check(not Cl.spawnsNothing("parkingstall"), "燒毀車清單有車時，明寫燒毀車機率的空區仍會生車")
+    bz.normalburnt = nil
     Cl.discard()
     -- ★3：對已有覆寫的區 resetZone 後，該區雖已不在 draft.zones，仍在 changedZones() 裡
     check(Cl.changedZones().parkingstall == nil and Cl.changedZones() == Cl.changedZones(), "★3：乾淨時不在 changedZones，且同表快取")
