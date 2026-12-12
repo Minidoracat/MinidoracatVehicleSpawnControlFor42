@@ -633,33 +633,50 @@ do
 
         -- 先輪詢後換檔：命令層套用外部檔，請管理員確認新修訂。
         bootFresh(rateJson(35))
-        local revNet, extNet, netReads = S.state.revision, rateJson(69), 0
-        local reply, refusal = M.ServerNet.reply
-        M.ServerNet.reply = function(p, cmd, a)
-            if cmd == "applyResult" then refusal = a end
-            reply(p, cmd, a)
-        end
-        cfgWrites = 0
-        withReader(function(p, create)
-            local r = realReader(p, create)
-            if p == S.CONFIG then
-                netReads = netReads + 1
-                if netReads == 1 then FS[S.CONFIG] = extNet end -- S.poll() 剛讀完原檔，立刻換檔
+        local function swapBetweenReads(external, loseRead)
+            local reply, refusal, reads = M.ServerNet.reply, nil, 0
+            M.ServerNet.reply = function(p, cmd, a)
+                if cmd == "applyResult" then refusal = a end
             end
-            return r
-        end, function()
-            withWriter(countCfgWriter, function()
-                M.ServerNet.onClientCommand(M.NET_MODULE, "apply", ME,
-                    { base = revNet, config = { schema = 1, zones = { parkingstall = { spawnRate = 74 } } } })
+            cfgWrites = 0
+            withReader(function(p, create)
+                local r = realReader(p, create)
+                if p == S.CONFIG then
+                    reads = reads + 1
+                    if reads == 1 then FS[S.CONFIG] = external end
+                    if reads == 3 and loseRead then return nil end
+                end
+                return r
+            end, function()
+                withWriter(countCfgWriter, function()
+                    M.ServerNet.onClientCommand(M.NET_MODULE, "apply", ME,
+                        { base = S.state.revision, config = { schema = 1, zones = { parkingstall = { spawnRate = 74 } } } })
+                end)
             end)
-        end)
-        M.ServerNet.reply = reply
+            M.ServerNet.reply = reply
+            return refusal
+        end
+        local revNet, extNet = S.state.revision, rateJson(69)
+        local refusal = swapBetweenReads(extNet, false)
         check(refusal and refusal.stale and refusal.revision == revNet + 1 and cfgWrites == 0
             and FS[S.CONFIG] == extNet and VehicleZoneDistribution.parkingstall.spawnRate == 69,
             "兩次讀檔之間換檔：保留並套用外部設定，回覆新的修訂號")
         advance(61000)
         check(S.state.revision == revNet + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 69,
             "剛處理的外部修訂不會在下次輪詢重複套用")
+        refusal = swapBetweenReads("{ broken", false)
+        check(refusal.reason == "invalidFile" and cfgWrites == 0 and FS[S.CONFIG] == "{ broken"
+            and S.state.revision == revNet + 1, "兩次讀檔間換入壞檔：回報拒收，不能覆寫")
+        bootFresh(nil, function() return nil end)
+        refusal = swapBetweenReads(extNet, true)
+        check(refusal.reason == "save" and cfgWrites == 0 and FS[S.CONFIG] == extNet,
+            "預設檔建立失敗後遇到換檔且無法再次讀取：不得誤報新檔語法錯誤")
+        bootFresh(rateJson(35))
+        local failed = withWriter(truncWriter(function(p) return p == S.CONFIG or p == S.STATUS end, ""), function()
+            return M.ServerNet.handlers.apply(ME, {config = { schema = 1 }})
+        end)
+        check(failed.reason == "save" and failed.status and failed.status.recoveryPending and #failed.status.warnings >= 1,
+            "設定、復原、狀態檔都無法寫入時，面板立即收到核對原檔的警告")
 
         -- 缺檔／新建不誤判為 conflict；無檔期間外部新建檔仍受保護
         bootFresh(rateJson(35))
@@ -886,6 +903,15 @@ do
             S.base, S.lastText, S.nextPoll = nil, nil, nil
         end
 
+        prepBoot(nil)
+        M.build = function() error("boom-boot-partial") end
+        local initOk = withWriter(truncWriter(function(p) return p == S.CONFIG end, defPrefix),
+            function() return pcall(fire, "OnInitGlobalModData", false) end)
+        M.build = realBuild
+        advance(61000)
+        check(not initOk and S.base and FS[S.CONFIG] == defPrefix and panelApply(rateJson(48))
+            and VehicleZoneDistribution.parkingstall.spawnRate == 48,
+            "自建殘檔後開服再拋錯，排程重試後仍可從面板儲存")
         prepBoot(rateJson(50))
         M.build = function() error("boom-boot-build") end
         local okInitBuild = pcall(fire, "OnInitGlobalModData", false)

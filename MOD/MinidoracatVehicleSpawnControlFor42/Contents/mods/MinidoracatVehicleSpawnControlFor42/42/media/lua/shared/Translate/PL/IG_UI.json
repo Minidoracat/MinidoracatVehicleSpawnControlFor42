@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "Rewizja #%1",
     "IGUI_MVSC_RowOpenHint": "Kliknij dwukrotnie lub użyj strzałki, aby otworzyć w karcie Pojazdy",
     "IGUI_MVSC_SaveFailed": "Nie udało się zapisać pliku konfiguracji. Sprawdź uprawnienia do zapisu i wolne miejsce na serwerze.",
+    "IGUI_MVSC_SaveRecovery": "Nie potwierdzono przywrócenia ustawień. Przed restartem porównaj config.json z ostatnią poprawną kopią zapasową.",
     "IGUI_MVSC_SearchVehicle": "Szukaj pojazdu lub nazwy skryptu",
     "IGUI_MVSC_SearchZone": "Szukaj stref",
     "IGUI_MVSC_SelectedCount": "Wybrano: %1",

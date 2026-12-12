@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "리비전 #%1",
     "IGUI_MVSC_RowOpenHint": "더블클릭하거나 화살표를 눌러 차량 탭에서 엽니다",
     "IGUI_MVSC_SaveFailed": "설정 파일 쓰기에 실패했습니다. 서버의 쓰기 권한과 남은 디스크 공간을 확인하세요.",
+    "IGUI_MVSC_SaveRecovery": "복구 여부를 확인하지 못했습니다. 다시 시작하기 전에 config.json과 마지막으로 적용한 설정의 백업을 비교하세요.",
     "IGUI_MVSC_SearchVehicle": "차량 또는 스크립트 이름 검색",
     "IGUI_MVSC_SearchZone": "구역 검색",
     "IGUI_MVSC_SelectedCount": "%1개 선택됨",

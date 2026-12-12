@@ -206,6 +206,9 @@ C.handlers = {
         if args.ok then
             if not C.applying then return end
             accept(args)
+        elseif args.status and C.data and args.revision == C.data.revision then
+            C.data.status = args.status
+            emit("status", args)
         end
         C.applying, editStart = nil, nil
         if args.stale then seen(args.revision) end

@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "修訂 #%1",
     "IGUI_MVSC_RowOpenHint": "雙擊或按右側箭頭，在「車輛」分頁開啟",
     "IGUI_MVSC_SaveFailed": "設定檔寫入失敗，請檢查伺服器的寫入權限與可用空間。",
+    "IGUI_MVSC_SaveRecovery": "無法確認舊設定已復原。重啟前請核對 config.json 和最後一次成功套用的備份。",
     "IGUI_MVSC_SearchVehicle": "搜尋車名或腳本名",
     "IGUI_MVSC_SearchZone": "搜尋區域",
     "IGUI_MVSC_SelectedCount": "已選 %1 款",

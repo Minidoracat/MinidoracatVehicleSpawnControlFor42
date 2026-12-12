@@ -110,14 +110,14 @@ local function applyConfig(player, text, source)
         return result
     end
     if reason == "conflict" then
-        local before = S.state.revision
-        S.poll()
-        if before ~= S.state.revision then
+        local accepted = S.poll()
+        if accepted then
             return { ok = false, stale = true, cmd = source == "panel" and "apply" or "restore", revision = S.state.revision }
         end
-        reason = S.status.ok and "save" or "invalidFile"
+        reason = accepted == false and "invalidFile" or "save"
     end
     local failure = { ok = false, revision = S.state.revision, reason = reason }
+    if reason == "save" then failure.status = M.copy(S.status) end
     if not reason then failure.errors = errors end
     return failure
 end

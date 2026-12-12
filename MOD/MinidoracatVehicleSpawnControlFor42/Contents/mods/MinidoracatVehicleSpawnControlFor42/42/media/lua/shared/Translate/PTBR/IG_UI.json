@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "Revisão #%1",
     "IGUI_MVSC_RowOpenHint": "Clique duas vezes ou use a seta para abrir na aba Veículos",
     "IGUI_MVSC_SaveFailed": "Falha ao gravar o arquivo de configuração. Verifique as permissões de gravação e o espaço livre do servidor.",
+    "IGUI_MVSC_SaveRecovery": "Não foi possível confirmar a restauração. Antes de reiniciar, compare config.json com o último backup válido.",
     "IGUI_MVSC_SearchVehicle": "Buscar veículo ou nome de script",
     "IGUI_MVSC_SearchZone": "Buscar zonas",
     "IGUI_MVSC_SelectedCount": "%1 selecionados",

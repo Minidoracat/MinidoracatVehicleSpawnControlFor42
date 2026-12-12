@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "Révision #%1",
     "IGUI_MVSC_RowOpenHint": "Double-cliquez ou utilisez la flèche pour l'ouvrir dans l'onglet Véhicules",
     "IGUI_MVSC_SaveFailed": "Impossible d'écrire le fichier de configuration. Vérifiez les droits d'écriture et l'espace disque du serveur.",
+    "IGUI_MVSC_SaveRecovery": "Restauration non confirmée. Avant de redémarrer, comparez config.json à la dernière sauvegarde valide.",
     "IGUI_MVSC_SearchVehicle": "Chercher un véhicule ou un nom de script",
     "IGUI_MVSC_SearchZone": "Chercher des zones",
     "IGUI_MVSC_SelectedCount": "%1 sélectionnés",

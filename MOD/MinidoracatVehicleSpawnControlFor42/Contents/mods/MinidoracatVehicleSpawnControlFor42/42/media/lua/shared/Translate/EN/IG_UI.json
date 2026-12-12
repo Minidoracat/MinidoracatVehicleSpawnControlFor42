@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "Revision #%1",
     "IGUI_MVSC_RowOpenHint": "Double-click or use the arrow to open it in the Vehicles tab",
     "IGUI_MVSC_SaveFailed": "Failed to write the config file. Check server write permissions and free disk space.",
+    "IGUI_MVSC_SaveRecovery": "Could not confirm recovery. Before restarting, compare config.json with the last known good backup.",
     "IGUI_MVSC_SearchVehicle": "Search vehicle or script name",
     "IGUI_MVSC_SearchZone": "Search zones",
     "IGUI_MVSC_SelectedCount": "%1 selected",

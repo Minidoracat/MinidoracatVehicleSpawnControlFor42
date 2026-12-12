@@ -362,6 +362,7 @@ end
 local pendingRestore
 local recoveryWarning = "could not verify recovery of " .. S.CONFIG .. "; check the file before restarting"
 local function setRecoveryWarning(needed)
+    S.status.recoveryPending = needed or nil
     local warnings = S.status.warnings
     for i, w in ipairs(warnings) do
         if w == recoveryWarning then
@@ -569,11 +570,16 @@ end
 
 -- ---------------------------------------------------------------- 開服與輪詢
 -- 同一張 VehicleZoneDistribution 只拍一次原始快照：開服套用若途中拋錯重試，不得重拍可能已被改動的 live 表。
-local bootBase, bootBaseDist
+local bootBase, bootBaseDist, interruptedDefault
 
 local function applyBoot(text)
     local bootError
-    if text == nil then
+    -- 開服途中拋錯再試：看過內容的殘檔必須逐字相同，未讀回的才比對預設檔前綴。
+    if text and interruptedDefault and (text == interruptedDefault.fragment
+        or (interruptedDefault.expected and isOwnOrPrefix(text, interruptedDefault.expected))) then
+        bootError = "failed to create default " .. S.CONFIG
+    elseif text == nil then
+        interruptedDefault = nil
         local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
         local ok, readBack, reason = writeVerified(S.CONFIG, defaultText)
         if ok then
@@ -587,12 +593,15 @@ local function applyBoot(text)
                 local expected = normalizeText(defaultText)
                 if cur == nil then
                     pendingRestore = { creating = true, expected = expected }
+                    interruptedDefault = pendingRestore
                 elseif isOwnOrPrefix(cur, expected) then
+                    interruptedDefault = { fragment = cur }
                     text = cur
                 end
             end
         end
     end
+    if not bootError then interruptedDefault = nil end
     if bootError or not S.applyText(text, "boot", nil) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
@@ -609,12 +618,13 @@ local function applyBoot(text)
         end
     end
     S.lastText = text
+    interruptedDefault = nil
 end
 
 function S.init()
     if S.base then return end
     S.nextPoll = getTimestampMs() + S.POLL_MS
-    if bootBaseDist ~= VehicleZoneDistribution then bootBase = nil end
+    if bootBaseDist ~= VehicleZoneDistribution then bootBase, interruptedDefault = nil, nil end
     if not bootBase then
         addLowercaseAliases(VehicleZoneDistribution)
         bootBase = M.snapshot(VehicleZoneDistribution, function(name)
@@ -682,8 +692,9 @@ function S.poll()
         end
     end
     if text == S.lastText then return end
-    S.applyText(text, "file", nil)
+    local accepted = S.applyText(text, "file", nil)
     S.lastText = text
+    return accepted
 end
 
 local function onTick()

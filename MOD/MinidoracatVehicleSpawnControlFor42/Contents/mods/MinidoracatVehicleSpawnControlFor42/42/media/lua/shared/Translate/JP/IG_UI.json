@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "リビジョン #%1",
     "IGUI_MVSC_RowOpenHint": "ダブルクリックか右の矢印で「車両」タブを開く",
     "IGUI_MVSC_SaveFailed": "設定ファイルの書き込みに失敗しました。サーバーの書き込み権限と空き容量を確認してください。",
+    "IGUI_MVSC_SaveRecovery": "復元を確認できませんでした。再起動する前に、config.json と最後に適用できた設定のバックアップを照合してください。",
     "IGUI_MVSC_SearchVehicle": "車名またはスクリプト名で検索",
     "IGUI_MVSC_SearchZone": "エリアを検索",
     "IGUI_MVSC_SelectedCount": "%1 件選択中",

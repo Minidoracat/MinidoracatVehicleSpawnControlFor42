@@ -202,6 +202,7 @@
     "IGUI_MVSC_RevisionNum": "Revizyon #%1",
     "IGUI_MVSC_RowOpenHint": "Araçlar sekmesinde açmak için çift tıklayın veya oku kullanın",
     "IGUI_MVSC_SaveFailed": "Yapılandırma dosyası yazılamadı. Sunucunun yazma izinlerini ve boş disk alanını kontrol edin.",
+    "IGUI_MVSC_SaveRecovery": "Geri yükleme doğrulanamadı. Yeniden başlatmadan önce config.json dosyasını son sağlam yedekle karşılaştırın.",
     "IGUI_MVSC_SearchVehicle": "Araç veya betik adı ara",
     "IGUI_MVSC_SearchZone": "Bölge ara",
     "IGUI_MVSC_SelectedCount": "%1 seçildi",

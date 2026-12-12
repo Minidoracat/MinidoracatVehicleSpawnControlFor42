@@ -967,7 +967,8 @@ function P:onEvent(event, args)
             end
         elseif not args.ok then
             if self.review then self.review:onCancel() end
-            local msg = args.reason and T(APPLY_TEXT[args.reason] or "CommandFailed", nil, nil, nil, nil)
+            local key = args.status and args.status.recoveryPending and "SaveRecovery" or APPLY_TEXT[args.reason]
+            local msg = args.reason and T(key or "CommandFailed", nil, nil, nil, nil)
             W.dialog({ title = T(msg and "Title" or "ApplyFailed", nil, nil, nil, nil), message = msg or "", lines = args.errors, cancel = false })
         else
             if self.review then self.review:onCancel() end
