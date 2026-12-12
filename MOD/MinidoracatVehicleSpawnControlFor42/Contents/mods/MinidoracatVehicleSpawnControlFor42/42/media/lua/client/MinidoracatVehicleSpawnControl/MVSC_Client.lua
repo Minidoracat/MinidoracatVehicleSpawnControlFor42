@@ -95,10 +95,18 @@ local function finishSnapshot(args)
     -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；套用送出到快照之間的編輯也保留，並改以剛套用的修訂為基準；
     -- 和新設定已經一樣就等於沒有編輯，換成新快照
     local rd = C.replaceDraft
-    C.replaceDraft = nil
+    local rev = tonumber(args.revision)
     local replace
-    if rd then
+    if rd and rd.revision and rev and rev < rd.revision then
+        -- 比剛套用的修訂舊的快照（較早的請求晚到）：留著 rd 等新快照，草稿不動
+        rd = nil
+        replace = false
+    elseif rd then
+        C.replaceDraft = nil
         replace = rd.version == nil or rd.version == C.version
+    elseif C.sentVersion then
+        -- 套用還沒回覆：草稿是送出的那份或之後的編輯，和舊快照比沒有差異也不代表沒有編輯，一律留著（和新快照一樣才換）
+        replace = false
     else
         replace = not dirty
     end
@@ -220,6 +228,7 @@ function C.discard()
     if not C.data then return end
     local reload = C.latest ~= nil and C.latest ~= C.data.revision
     C.replaceDraft = nil
+    C.sentVersion = nil -- 套用途中放棄：成功回覆後的快照照常取代草稿，不把放棄的舊設定接到剛套用的修訂上
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = (C.version or 0) + 1
@@ -253,6 +262,15 @@ end
 
 function C.spawn(full, skin)
     C.send("spawn", { full = full, skin = skin })
+end
+
+-- 草稿生效後這區一台都不生：清單空，也不改抽特殊車或燒毀車（M.build 的 implied；設定檔寫明的機率照用）
+function C.spawnsNothing(zone)
+    local eff = C.effective()
+    local z = eff and eff[zone]
+    if not z then return false end
+    for _ in pairs(z.vehicles) do return false end
+    return (z.params.chanceToSpawnSpecial or 0) <= 0 and (z.params.chanceToSpawnBurnt or 0) <= 0
 end
 
 -- 草稿轉成 validate 結構才能交給 build；草稿只會由面板產生，驗證失敗代表程式錯

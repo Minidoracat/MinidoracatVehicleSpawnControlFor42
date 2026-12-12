@@ -926,6 +926,8 @@ function P:onEvent(event, args)
         self.syncView:refresh()
         self:updateSyncBadge()
     elseif event == "stale" then
+        -- 確認框的「目前」欄要是伺服器現值：重新載入（保留編輯；進行中的舊請求可能拿到舊修訂，照樣再要一次），載入中確認框停用套用
+        if self.review and not C.applying then C.request() end
         if self.review then self.review:refresh() end
     elseif event == "applyResult" then
         if args.stale then

@@ -69,7 +69,9 @@ end
 function U.num(v)
     if v == nil then return "-" end
     if v == math.floor(v) then return tostring(math.floor(v)) end
-    local s = string.format("%.2f", v):gsub("0+$", "")
+    -- 兩位小數：去掉尾端的 0 與小數點（1.999 -> "2"）；四捨五入成 0 的正數寫 "<0.01"，不和「不生成」的 0 混淆
+    local s = string.format("%.2f", v):gsub("0+$", ""):gsub("%.$", "")
+    if s == "0" and v > 0 then return "<0.01" end
     return s
 end
 

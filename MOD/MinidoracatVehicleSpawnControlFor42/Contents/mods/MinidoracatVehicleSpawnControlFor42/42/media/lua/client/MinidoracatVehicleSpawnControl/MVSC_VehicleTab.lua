@@ -1446,8 +1446,7 @@ function Tab:renderSingle()
     -- 上卡右：車名、腳本名、資訊 pill、塗裝、說明、生成旁註、此車倍率與算式
     local sm = C.multOf("sources", v.source)
     local vm = C.multOf("vehicles", full)
-    local tot = math.floor(sm * vm * 100 + 0.5) / 100
-    local formula = T("VehMultFormula", fmtMultShort(sm), fmtMultShort(vm), fmtMultShort(tot), nil)
+    local formula = T("VehMultFormula", fmtMultShort(sm), fmtMultShort(vm), fmtMultShort(sm * vm), nil)
     local noteText = self.blockedPart and T("PreviewBlockedNote", nil, nil, nil, nil)
         or (#names > 1 and T("PreviewPaintNote", nil, nil, nil, nil) or T("PreviewColorNote", nil, nil, nil, nil))
     if self.previewState == "exhausted" then

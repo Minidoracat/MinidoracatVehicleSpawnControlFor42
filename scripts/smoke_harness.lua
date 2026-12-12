@@ -622,6 +622,58 @@ do
     check(Cl.weightOf("parkingstall", "Base.CarNormal") == prevCarW and #Cl.changes() == 1 and Cl.draftBase == S.state.revision,
         "★1 邊界：快照前把欄位改回舊快照值也不會被新快照覆蓋")
     Cl.discard()
+    -- ★1 時序：新修訂的快照比套用回覆先到（回覆之間沒有先後保證），送出後改回舊值的編輯不得被蓋掉
+    local w0 = Cl.weightOf("parkingstall", "Base.CarNormal")
+    local arOrig = Cl.handlers.applyResult
+    local held
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 5)
+    Cl.handlers.applyResult = function(a) held = a end
+    Cl.apply(nil)
+    Cl.handlers.applyResult = arOrig
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0)
+    Cl.request()
+    check(held and held.ok and Cl.weightOf("parkingstall", "Base.CarNormal") == w0 and #Cl.changes() == 1,
+        "★1 時序：套用回覆前先到的新快照不會蓋掉送出後改回的編輯")
+    arOrig(held)
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 and #Cl.changes() == 1
+        and Cl.draftBase == S.state.revision and Cl.stale == nil, "★1 時序：回覆到了以後基準對齊剛套用的修訂")
+    Cl.apply(nil)
+    w0 = Cl.weightOf("parkingstall", "Base.CarNormal")
+    -- ★1 時序：回覆後、它觸發的新快照之前，先到一份較早請求的舊快照：不消耗取代標記、不把草稿換成舊設定
+    local savedL, savedA
+    Cl.handlers.done = function(a) Cl.handlers.done = doneOrig; savedL, savedA = Cl.loading, a end
+    Cl.request()
+    Cl.loading = nil
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 7)
+    local realReq = Cl.request
+    Cl.request = function() end
+    Cl.apply(nil)
+    Cl.request = realReq
+    Cl.loading = savedL
+    doneOrig(savedA)
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 7 and Cl.replaceDraft ~= nil,
+        "★1 時序：比剛套用的修訂舊的快照不消耗取代標記，草稿不動")
+    Cl.request()
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 7 and #Cl.changes() == 0
+        and Cl.draftBase == S.state.revision and Cl.stale == nil, "★1 時序：新快照到了才取代草稿")
+    -- 套用途中放棄（放棄確認框比套用先開）：回覆後的快照照常取代草稿，不留「改回套用前」的反向變更
+    local chOrig = Cl.handlers.changed
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 11)
+    Cl.handlers.applyResult = function(a) held = a end
+    Cl.handlers.changed = function() end
+    Cl.apply(nil)
+    Cl.handlers.applyResult, Cl.handlers.changed = arOrig, chOrig
+    Cl.discard()
+    arOrig(held)
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 11 and #Cl.changes() == 0
+        and Cl.draftBase == S.state.revision and Cl.stale == nil, "套用途中放棄：回覆後的快照取代草稿，不留反向變更")
+    -- 這區清單清空且沒有改抽特殊車、燒毀車：一台都不生（面板估算顯示 0%）
+    check(not Cl.spawnsNothing("parkingstall"), "（前提）一般停車格有車可生")
+    for full in pairs(Cl.effective().parkingstall.vehicles) do Cl.setWeight("parkingstall", full, 0) end
+    check(Cl.spawnsNothing("parkingstall"), "清單清空且不改抽時 spawnsNothing 為真")
+    Cl.setParam("parkingstall", "chanceToSpawnBurnt", 5)
+    check(not Cl.spawnsNothing("parkingstall"), "清單空但明寫燒毀車機率時仍會生車")
+    Cl.discard()
     -- ★3：對已有覆寫的區 resetZone 後，該區雖已不在 draft.zones，仍在 changedZones() 裡
     check(Cl.changedZones().parkingstall == nil and Cl.changedZones() == Cl.changedZones(), "★3：乾淨時不在 changedZones，且同表快取")
     Cl.resetZone("parkingstall")

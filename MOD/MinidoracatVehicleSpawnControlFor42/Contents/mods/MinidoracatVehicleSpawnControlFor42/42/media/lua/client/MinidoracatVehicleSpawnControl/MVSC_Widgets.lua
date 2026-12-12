@@ -157,7 +157,7 @@ function Button:render()
         end
     end
     if tw > 0 then
-        -- 被截斷時用原版按鈕提示顯示全文（ISButton.lua:316-343）；也保留呼叫端指定的提示
+        -- 被截斷時用原版按鈕提示顯示全文（ISButton.lua:316-343），呼叫端的 hint 這時看不到；沒截斷才顯示 hint
         self.tooltip = fit ~= title and title or self.hint
     else
         self.tooltip = self.hint
@@ -735,6 +735,8 @@ end
 
 function Picker:dismiss(...)
     local reason = ...
+    -- 移除 UI 不會釋放文字焦點（Esc 關閉不經過滑鼠的 UnfocusActiveTextEntryBox），否則遊戲按鍵仍被已移除的搜尋框攔走
+    if self.search and self.search.entry and self.search.entry:isFocused() then self.search.entry:unfocus() end
     self:removeFromUIManager()
     if self.onClose then
         local fn = self.onClose
@@ -754,18 +756,24 @@ function Picker.drawRow(list, y, item)
     local fh = U.fontH(UIFont.Small)
     local h = r.h or list.itemheight
     if r.header then
-        U.text(list, U.fit(r.header, math.max(0, list:getWidth() - 24), UIFont.Small), 10, y + math.floor((h - fh) / 2), "textMuted", UIFont.Small)
+        local fitH = U.fit(r.header, math.max(0, list:getWidth() - 24), UIFont.Small)
+        item.tooltip = fitH ~= r.header and r.header or nil -- 原版清單滑過顯示 item.tooltip（ISScrollingListBox.lua:415-416）
+        U.text(list, fitH, 10, y + math.floor((h - fh) / 2), "textMuted", UIFont.Small)
         return y + h
     end
     local sel = list.picker ~= nil and list.picker.selectedValue ~= nil and r.value == list.picker.selectedValue
     local w = W.rowBg(list, y, item, sel, h)
     local tx = r.indented and 22 or 12
     local avail = math.max(0, w - tx - 14)
+    local fitL = U.fit(r.label, avail, UIFont.Small)
     if r.sub and r.sub ~= "" then
-        U.text(list, U.fit(r.label, avail, UIFont.Small), tx, y + 4, sel and "accent" or "text", UIFont.Small)
-        U.text(list, U.fit(r.sub, avail, UIFont.Small), tx, y + fh + 6, "textMuted", UIFont.Small)
+        local fitS = U.fit(r.sub, avail, UIFont.Small)
+        item.tooltip = (fitL ~= r.label or fitS ~= r.sub) and (r.label .. " <LINE> " .. r.sub) or nil
+        U.text(list, fitL, tx, y + 4, sel and "accent" or "text", UIFont.Small)
+        U.text(list, fitS, tx, y + fh + 6, "textMuted", UIFont.Small)
     else
-        U.text(list, U.fit(r.label, avail, UIFont.Small), tx, y + math.floor((h - fh) / 2), sel and "accent" or "text", UIFont.Small)
+        item.tooltip = fitL ~= r.label and r.label or nil
+        U.text(list, fitL, tx, y + math.floor((h - fh) / 2), sel and "accent" or "text", UIFont.Small)
     end
     return y + h
 end
