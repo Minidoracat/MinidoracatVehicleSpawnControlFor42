@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "Bir yüzde girin (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1 her yerin dolması değil, oyun ortalamasıdır; mevcut ayarlarla normal park yerlerinin yaklaşık %2 kadarında araç bulunur.",
     "IGUI_MVSC_RespawnDensityTip": "100, orijinal oyundaki ortalama araç sayısı demektir, her park yeri değil. <LINE> Mevcut ayarlarla her normal park yerinde zamanın yaklaşık %1 kadarında araba bulunur. Yerler yalnızca bu ortalamaya kadar doldurulur ve zaten orada olan arabalar da sayılır.",
-    "IGUI_MVSC_RespawnHint": "Değişiklikleri uygula'ya bastığınızda etkili olur. Yepyeni alanları yine oyunun kendisi doldurur.",
+    "IGUI_MVSC_RespawnHint": "Uyguladıktan sonra etkili olur. Yepyeni alanları yine oyunun kendisi doldurur.",
     "IGUI_MVSC_RespawnHours": "Yakında bu süre kimse olmazsa doldur",
     "IGUI_MVSC_RespawnHoursDays": "%1 saat (%2 gün)",
     "IGUI_MVSC_RespawnHoursPrompt": "Gerçek zamanlı saat sayısını girin (1-8760)",

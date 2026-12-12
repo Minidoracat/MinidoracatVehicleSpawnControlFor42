@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "Digite uma porcentagem (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1 é a média do jogo base, não todas as vagas; com os ajustes atuais, vagas comuns têm carro em cerca de %2 dos casos.",
     "IGUI_MVSC_RespawnDensityTip": "100 significa a quantidade média de veículos do jogo base, não todas as vagas. <LINE> Com as configurações atuais, cada vaga de estacionamento comum tem um carro cerca de %1 do tempo. As vagas só são preenchidas até essa média, e os carros que já estão lá contam.",
-    "IGUI_MVSC_RespawnHint": "Tem efeito quando você usa Aplicar alterações. Áreas totalmente novas continuam sendo preenchidas pelo próprio jogo.",
+    "IGUI_MVSC_RespawnHint": "Tem efeito depois de aplicar. Áreas totalmente novas continuam sendo preenchidas pelo próprio jogo.",
     "IGUI_MVSC_RespawnHours": "Repor depois deste tempo sem ninguém por perto",
     "IGUI_MVSC_RespawnHoursDays": "%1 horas (%2 dias)",
     "IGUI_MVSC_RespawnHoursPrompt": "Digite as horas em tempo real (1-8760)",

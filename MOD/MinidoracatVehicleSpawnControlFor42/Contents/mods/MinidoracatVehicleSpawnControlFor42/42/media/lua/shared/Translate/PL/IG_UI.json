@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "Podaj procent (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1 to średnia z gry podstawowej, nie każde miejsce; przy obecnych ustawieniach zwykłe miejsce ma pojazd w ok. %2 przypadków.",
     "IGUI_MVSC_RespawnDensityTip": "100 oznacza średnią liczbę pojazdów z gry podstawowej, a nie każde miejsce. <LINE> Przy obecnych ustawieniach na każdym zwykłym miejscu parkingowym stoi auto przez około %1 czasu. Miejsca są wypełniane tylko do tej średniej, a auta, które już tam stoją, się liczą.",
-    "IGUI_MVSC_RespawnHint": "Działa po użyciu Zatwierdź zmiany. Zupełnie nowe obszary nadal wypełnia sama gra.",
+    "IGUI_MVSC_RespawnHint": "Działa po zatwierdzeniu. Zupełnie nowe obszary nadal wypełnia sama gra.",
     "IGUI_MVSC_RespawnHours": "Uzupełniaj, gdy nikogo nie było w pobliżu przez",
     "IGUI_MVSC_RespawnHoursDays": "%1 godz. (%2 dni)",
     "IGUI_MVSC_RespawnHoursPrompt": "Podaj liczbę godzin czasu rzeczywistego (1-8760)",

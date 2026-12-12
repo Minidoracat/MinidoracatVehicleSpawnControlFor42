@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "백분율 입력 (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1는 기본 게임 평균이며 모든 칸을 채우지 않습니다. 현재 설정으로 일반 주차 칸의 약 %2에 차량이 배치됩니다.",
     "IGUI_MVSC_RespawnDensityTip": "100은 기본 게임의 평균 차량 수이며, 모든 칸을 채운다는 뜻이 아닙니다. <LINE> 현재 설정에서 일반 주차 칸에는 각각 약 %1의 확률로 차가 있습니다. 보충은 이 평균까지만 하며, 이미 있는 차도 포함해 계산합니다.",
-    "IGUI_MVSC_RespawnHint": "변경 적용을 눌러야 반영됩니다. 처음 생성되는 지역은 여전히 게임이 직접 차량을 생성합니다.",
+    "IGUI_MVSC_RespawnHint": "적용해야 반영됩니다. 처음 생성되는 지역은 여전히 게임이 직접 차량을 생성합니다.",
     "IGUI_MVSC_RespawnHours": "근처에 아무도 없던 시간이 이만큼 지나면 보충",
     "IGUI_MVSC_RespawnHoursDays": "%1시간 (%2일)",
     "IGUI_MVSC_RespawnHoursPrompt": "실제 시간 기준 시간 수 입력 (1-8760)",
