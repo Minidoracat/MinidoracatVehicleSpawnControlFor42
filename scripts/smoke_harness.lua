@@ -653,9 +653,22 @@ do
     doneOrig(savedA)
     check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 7 and Cl.replaceDraft ~= nil,
         "★1 時序：比剛套用的修訂舊的快照不消耗取代標記，草稿不動")
+    local extJ = externalEdit(11) -- 新快照到之前別人又套用了：草稿沒再編輯，仍要整份換成新設定
     Cl.request()
-    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 7 and #Cl.changes() == 0
-        and Cl.draftBase == S.state.revision and Cl.stale == nil, "★1 時序：新快照到了才取代草稿")
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == w0 + 7 and Cl.paramOf("police", "spawnRate") == 11
+        and #Cl.changes() == 0 and Cl.draftBase == extJ and Cl.stale == nil,
+        "★1 時序：舊快照之後別人又套用，新快照到了照樣取代草稿，不把自己套用過的設定當成未套用變更")
+    -- 套用被拒（面板開著時被拿掉權限）後改回原值、沒按放棄：之後別人的修改照常載入，不殘留「套用中」
+    local realSend = Cl.send
+    Cl.send = function() end
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 9)
+    Cl.apply(nil)
+    Cl.send = realSend
+    Cl.handlers.denied({ cmd = "apply" })
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 7)
+    local extK = externalEdit(12)
+    check(#Cl.changes() == 0 and Cl.paramOf("police", "spawnRate") == 12 and Cl.draftBase == extK and Cl.stale == nil,
+        "套用被拒後改回原值，別人的修改照常載入")
     -- 套用途中放棄（放棄確認框比套用先開）：回覆後的快照照常取代草稿，不留「改回套用前」的反向變更
     local chOrig = Cl.handlers.changed
     Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 11)
@@ -671,6 +684,10 @@ do
     check(not Cl.spawnsNothing("parkingstall"), "（前提）一般停車格有車可生")
     for full in pairs(Cl.effective().parkingstall.vehicles) do Cl.setWeight("parkingstall", full, 0) end
     check(Cl.spawnsNothing("parkingstall"), "清單清空且不改抽時 spawnsNothing 為真")
+    require "MinidoracatVehicleSpawnControl/MVSC_UI"
+    local num = M.UI.num
+    check(num(1.999) == "2" and num(0.004) == "<0.01" and num(0) == "0" and num(0.5) == "0.5" and num(100.001) == "100"
+        and num(1.25) == "1.25", "U.num：不留尾端小數點，四捨五入成 0 的正數寫 <0.01")
     Cl.setParam("parkingstall", "chanceToSpawnBurnt", 5)
     check(not Cl.spawnsNothing("parkingstall"), "清單空但明寫燒毀車機率時仍會生車")
     Cl.discard()

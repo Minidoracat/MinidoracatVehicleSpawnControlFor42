@@ -12,7 +12,9 @@ C.draft = nil       -- raw 設定（與 config.json 同格式），面板編輯�
 C.draftBase = nil   -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
 C.latest = nil      -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
 C.version = 0
-C.sentVersion = nil -- 套用送出當下的草稿版本；快照抵達時比對決定是否取代草稿（還原時為 nil）
+-- 套用送出當下的草稿版本。有值＝套用還沒回覆（快照只在和新設定相同時取代草稿）；回覆成功時轉進 replaceDraft.version。
+-- nil＝沒有進行中的套用：還原、套用被拒、套用途中放棄都清成 nil（放棄後回覆的快照一律取代草稿）
+C.sentVersion = nil
 C.applying = nil
 C.listeners = {}
 
@@ -115,7 +117,12 @@ local function finishSnapshot(args)
     elseif rd then
         C.draftBase = rd.revision
     end
-    C.version = (C.version or 0) + 1
+    -- 快照換了 data，effective 的快取靠版本失效，所以照樣遞增；草稿沒再被編輯時，等著比對的兩個版本號跟著前進，
+    -- 否則下一份快照會誤以為送出後改過草稿、不肯取代（別人在這之間套用時，自己套用過的設定會被當成未套用變更）
+    local v0 = C.version or 0
+    C.version = v0 + 1
+    if C.replaceDraft and C.replaceDraft.version == v0 then C.replaceDraft.version = C.version end
+    if C.sentVersion == v0 then C.sentVersion = C.version end
     syncStale()
     emit("loaded", args)
 end
@@ -136,7 +143,7 @@ C.handlers = {
     end,
     applyResult = function(args)
         C.applying = nil
-        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原時 sentVersion 為 nil，一律取代）。
+        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原、套用途中放棄時 sentVersion 為 nil，一律取代）。
         -- 草稿本身不清空——快照送達前面板每幀都還在讀它
         if args.ok then C.replaceDraft = { version = C.sentVersion, revision = args.revision } end
         C.sentVersion = nil
@@ -167,7 +174,7 @@ C.handlers = {
     -- 已收到 begin 的載入是另一次獲准的請求（回覆之間沒有先後保證），不取消
     denied = function(args)
         if args.cmd == "hello" and C.loading and not C.loading.sync then C.loading = nil end
-        if args.cmd == "apply" or args.cmd == "restore" then C.applying = nil end
+        if args.cmd == "apply" or args.cmd == "restore" then C.applying, C.sentVersion = nil, nil end
         emit("denied", args)
     end,
     spawnResult = function(args) emit("spawnResult", args) end,
