@@ -13,8 +13,9 @@ local W = {}
 M.W = W
 
 local FW = MinidoracatUI and MinidoracatUI.v1
-local ICONS = FW and FW.API_REVISION and FW.API_REVISION >= 2 and FW.Icons or nil
-local SKIN = FW and FW.API_REVISION and FW.API_REVISION >= 3 and FW.Skin or nil
+local FW_OK = FW ~= nil and FW.API_MAJOR == 1
+local ICONS = FW_OK and FW.API_REVISION and FW.API_REVISION >= 2 and FW.Icons or nil
+local SKIN = FW_OK and FW.API_REVISION and FW.API_REVISION >= 3 and FW.Skin or nil
 
 W.PAD = 10
 W.RADIUS_H = 28 -- 標準控制項高度
@@ -50,16 +51,20 @@ end
 
 -- ---------------------------------------------------------------- 按鈕
 -- style: "primary"（琥珀填色，每個視圖一顆）｜"secondary"（well＋框）｜"ghost"（無框，懸停出底）｜"danger"（紅框紅字，只給破壞性操作）
+--        "value"（數值框：well 底＋細框）｜"chip"（pill 形，active 用琥珀框字）
+-- 選用第 11 參數（...）為 trailIcon：尾端圖示名（也可事後直接設 btn.trailIcon）
 MVSC_Button = ISButton:derive("MVSC_Button")
 local Button = MVSC_Button
 
-function W.button(parent, x, y, w, h, title, target, fn, style, icon)
+function W.button(parent, x, y, w, h, title, target, fn, style, icon, ...)
+    local trailIcon = ...
     local b = Button:new(x, y, w, h, title, target, fn)
     -- 原版 ISButton:new 在字比寬度長時自己撐寬（ISButton.lua:493-494），並排的按鈕就會互相蓋住；
     -- 維持呼叫端給的寬度，render 截字並用滑鼠提示顯示全文
     b.width = w
     b.style = style or "secondary"
     b.iconName = icon
+    b.trailIcon = trailIcon
     b:initialise()
     b:instantiate()
     parent:addChild(b)
@@ -74,43 +79,84 @@ function Button:render()
     local s = self.style
     local textToken = "text"
     if not self.enable then
-        U.fill(self, 0, 0, w, h, { r = 1, g = 1, b = 1, a = 0.03 })
-        U.border(self, 0, 0, w, h, { r = 1, g = 1, b = 1, a = 0.10 })
+        local shape = s == "chip" and "pill" or nil
+        U.fill(self, 0, 0, w, h, { r = 1, g = 1, b = 1, a = 0.03 }, shape)
+        U.border(self, 0, 0, w, h, { r = 1, g = 1, b = 1, a = 0.10 }, shape)
         textToken = "textFaint"
     elseif s == "primary" then
         local a = U.COL.accent
         local k = self.pressed and 0.85 or (hover and 1.1 or 1)
-        U.fill(self, 0, 0, w, h, { r = math.min(1, a.r * k), g = math.min(1, a.g * k), b = math.min(1, a.b * k), a = 1 })
+        U.fill(self, 0, 0, w, h, { r = math.min(1, a.r * k), g = math.min(1, a.g * k), b = math.min(1, a.b * k), a = 1 }, nil)
         textToken = "onAccent"
     elseif s == "danger" then
         local e = U.COL.errorText
-        if hover then U.fill(self, 0, 0, w, h, { r = e.r, g = e.g, b = e.b, a = 0.12 }) end
-        U.border(self, 0, 0, w, h, e)
+        if hover then U.fill(self, 0, 0, w, h, { r = e.r, g = e.g, b = e.b, a = 0.12 }, nil) end
+        U.border(self, 0, 0, w, h, e, nil)
         textToken = "errorText"
     elseif s == "ghost" then
-        if hover or self.active then U.fill(self, 0, 0, w, h, self.active and "selected" or "hover") end
+        if hover or self.active then U.fill(self, 0, 0, w, h, self.active and "selected" or "hover", nil) end
         textToken = self.active and "text" or "textMuted"
     elseif s == "value" then
-        -- 步進器中間的數值：像文字，懸停才出底（點下去可輸入）
-        if hover then U.fill(self, 0, 0, w, h, "hover") end
+        -- 數值框（步進器中間、滑桿旁）：well 底＋細框，點下去可輸入
+        U.fill(self, 0, 0, w, h, "well", nil)
+        if hover then U.fill(self, 0, 0, w, h, "hover", nil) end
+        U.border(self, 0, 0, w, h, self.active and "accent" or "border", nil)
+    elseif s == "chip" then
+        -- pill 形篩選／快捷鈕；active 用琥珀框與字
+        if self.active then
+            U.fill(self, 0, 0, w, h, "selected", "pill")
+            U.border(self, 0, 0, w, h, "accent", "pill")
+            textToken = "accent"
+        else
+            if hover then U.fill(self, 0, 0, w, h, "hover", "pill") end
+            U.border(self, 0, 0, w, h, "border", "pill")
+            textToken = hover and "text" or "textMuted"
+        end
     else
-        U.fill(self, 0, 0, w, h, hover and { r = 1, g = 1, b = 1, a = 0.10 } or { r = 1, g = 1, b = 1, a = 0.05 })
-        U.border(self, 0, 0, w, h, self.active and "accent" or { r = 1, g = 1, b = 1, a = 0.16 })
+        U.fill(self, 0, 0, w, h, hover and { r = 1, g = 1, b = 1, a = 0.10 } or { r = 1, g = 1, b = 1, a = 0.05 }, nil)
+        U.border(self, 0, 0, w, h, self.active and "accent" or { r = 1, g = 1, b = 1, a = 0.16 }, nil)
     end
     local title = self.title or ""
-    local tw = getTextManager():MeasureStringX(UIFont.Small, title)
+    local tm = getTextManager()
+    local tw = tm:MeasureStringX(UIFont.Small, title)
     local iconSize = 16
     local hasIcon = self.iconName and ICONS
-    local total = tw + (hasIcon and (iconSize + (tw > 0 and 6 or 0)) or 0)
-    local x = math.floor((w - total) / 2)
-    local fh = U.fontH()
-    if hasIcon then
-        W.icon(self, self.iconName, x, math.floor((h - iconSize) / 2), iconSize, textToken)
-        x = x + iconSize + (tw > 0 and 6 or 0)
+    local hasTrail = self.trailIcon ~= nil
+    local fh = U.fontH(UIFont.Small)
+    local fit = title
+    if hasTrail then
+        local trailW = (ICONS and iconSize or 10) + 6
+        local x = 10
+        if hasIcon then
+            W.icon(self, self.iconName, x, math.floor((h - iconSize) / 2), iconSize, textToken)
+            x = x + iconSize + (tw > 0 and 6 or 0)
+        end
+        if tw > 0 then
+            local avail = math.max(0, w - x - 10 - trailW)
+            fit = U.fit(title, avail, UIFont.Small)
+            U.text(self, fit, x, math.floor((h - fh) / 2), textToken, UIFont.Small)
+        end
+        local trailToken = self.enable and (s == "primary" and "onAccent" or (s == "danger" and "errorText" or (hover and "text" or "textMuted"))) or "textFaint"
+        if not W.icon(self, self.trailIcon, w - 10 - iconSize, math.floor((h - iconSize) / 2), iconSize, trailToken) then
+            local fb = self.trailIcon == "chevronDown" and "v"
+                or (self.trailIcon == "chevronRight" and ">" or (self.trailIcon == "chevronLeft" and "<" or nil))
+            if fb then U.textRight(self, fb, w - 10, math.floor((h - fh) / 2), trailToken, UIFont.Small) end
+        end
+    else
+        local avail = math.max(0, w - 12 - (hasIcon and (iconSize + 6) or 0))
+        if tw > 0 then fit = U.fit(title, avail, UIFont.Small) end
+        local fitW = fit == title and tw or (tw > 0 and tm:MeasureStringX(UIFont.Small, fit) or 0)
+        local total = fitW + (hasIcon and (iconSize + (fitW > 0 and 6 or 0)) or 0)
+        local x = math.floor((w - total) / 2)
+        if hasIcon then
+            W.icon(self, self.iconName, x, math.floor((h - iconSize) / 2), iconSize, textToken)
+            x = x + iconSize + (fitW > 0 and 6 or 0)
+        end
+        if tw > 0 then
+            U.text(self, fit, x, math.floor((h - fh) / 2), textToken, UIFont.Small)
+        end
     end
     if tw > 0 then
-        local fit = U.fit(title, w - 12 - (hasIcon and iconSize + 6 or 0))
-        U.text(self, fit, x, math.floor((h - fh) / 2), textToken)
         -- 被截斷時用原版按鈕提示顯示全文（ISButton.lua:316-343）；也保留呼叫端指定的提示
         self.tooltip = fit ~= title and title or self.hint
     else
@@ -136,11 +182,24 @@ function W.tabs(parent, x, y, w, h, items, target, onSelect)
     return t
 end
 
+-- it.badge 為大於 0 的數字時畫中性色 pill 數字徽章；layout 與 render 共用尺寸計算
+local function tabBadgeMetrics(it, fh)
+    local n = tonumber(it.badge)
+    if not n or n <= 0 then return 0, 0, nil end
+    local txt = tostring(math.floor(n))
+    local bh = math.max(20, fh + 2)
+    local bw = math.max(bh, getTextManager():MeasureStringX(UIFont.Small, txt) + 12)
+    return bw, bh, txt
+end
+
 function Tabs:layout()
     local x = 0
+    local fh = U.fontH(UIFont.Small)
+    local tm = getTextManager()
     self.rects = {}
     for i, it in ipairs(self.items) do
-        local tw = getTextManager():MeasureStringX(UIFont.Small, it.title) + (it.icon and 22 or 0) + 28
+        local bw = tabBadgeMetrics(it, fh)
+        local tw = tm:MeasureStringX(UIFont.Small, it.title) + (it.icon and 22 or 0) + (bw > 0 and (bw + 6) or 0) + 28
         self.rects[i] = { x = x, w = tw }
         x = x + tw + 4
     end
@@ -161,21 +220,31 @@ end
 function Tabs:render()
     self:layout()
     local h = self.height
-    local fh = U.fontH()
+    local fh = U.fontH(UIFont.Small)
+    local tm = getTextManager()
     U.fill(self, 0, h - 1, self.width, 1, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
     local mx, my = self:getMouseX(), self:getMouseY()
     for i, r in ipairs(self.rects) do
         local it = self.items[i]
         local on = i == self.active
         local hover = my >= 0 and my < h and mx >= r.x and mx < r.x + r.w
-        if hover and not on then U.fill(self, r.x, 2, r.w, h - 6, "hover") end
+        if hover and not on then U.fill(self, r.x, 2, r.w, h - 6, "hover", nil) end
         local token = on and "text" or "textMuted"
         local x = r.x + 14
         if it.icon then
             W.icon(self, it.icon, x, math.floor((h - 16) / 2) - 1, 16, on and "accent" or "textMuted")
             x = x + 22
         end
-        U.text(self, it.title, x, math.floor((h - fh) / 2) - 1, token)
+        U.text(self, it.title, x, math.floor((h - fh) / 2) - 1, token, UIFont.Small)
+        local bw, bh, btxt = tabBadgeMetrics(it, fh)
+        if bw > 0 then
+            local bx = x + tm:MeasureStringX(UIFont.Small, it.title) + 6
+            local by = math.floor((h - bh) / 2) - 1
+            U.fill(self, bx, by, bw, bh, "selected", "pill")
+            U.border(self, bx, by, bw, bh, "border", "pill")
+            local btw = tm:MeasureStringX(UIFont.Small, btxt)
+            U.text(self, btxt, bx + math.floor((bw - btw) / 2), by + math.floor((bh - fh) / 2), token, UIFont.Small)
+        end
         if on then U.fill(self, r.x + 8, h - 3, r.w - 16, 3, "accent", "rect") end
     end
 end
@@ -275,9 +344,75 @@ function Check:onMouseDown()
 end
 
 function Check:render()
-    if self:isMouseOver() then U.fill(self, 0, 0, self.width, self.height, "hover") end
+    if self:isMouseOver() then U.fill(self, 0, 0, self.width, self.height, "hover", nil) end
     W.checkbox(self, 4, math.floor((self.height - 16) / 2), self.checked)
-    U.text(self, U.fit(self.label or "", self.width - 32), 28, math.floor((self.height - U.fontH()) / 2), "text")
+    U.text(self, U.fit(self.label or "", self.width - 32, UIFont.Small), 28, math.floor((self.height - U.fontH(UIFont.Small)) / 2), "text", UIFont.Small)
+end
+
+-- ---------------------------------------------------------------- 切換開關（SKIN.toggle 畫；缺框架退回方框）
+MVSC_Toggle = ISPanel:derive("MVSC_Toggle")
+local Toggle = MVSC_Toggle
+local TOGGLE_W = 36
+
+-- 選用參數（...）：label（右側文字）, w（總寬）, h（總高，預設 W.ctrlH()）
+function W.toggle(parent, x, y, on, target, onChange, ...)
+    local label, w, h = ...
+    h = h or W.ctrlH()
+    if not w then
+        w = (label and label ~= "") and (TOGGLE_W + 8 + getTextManager():MeasureStringX(UIFont.Small, label) + 4) or TOGGLE_W
+    end
+    local t = Toggle:new(x, y, w, h)
+    t.on = on == true
+    t.enable = true
+    t.label = label
+    t.target, t.onChange = target, onChange
+    t.background = false
+    -- 建構時一次組好（每幀不配置）；全部取自 U.COL token
+    t._toggleColors = { off = U.COL.well, on = U.COL.accent, knob = U.COL.text, border = U.COL.border }
+    t:initialise()
+    t:instantiate()
+    parent:addChild(t)
+    return t
+end
+
+function Toggle:setUsable(usable) self.enable = usable == true end
+function Toggle:setOn(on) self.on = on == true end
+function Toggle:setLabel(text) self.label = text end
+
+function Toggle:onMouseDown()
+    if not self.enable then return true end
+    self.on = not self.on
+    if self.onChange then self.onChange(self.target, self.on, self) end
+    return true
+end
+
+function Toggle:render()
+    local w, h = self.width, self.height
+    local enabled = self.enable
+    local hover = enabled and self:isMouseOver()
+    if hover then U.fill(self, 0, 0, w, h, "hover", nil) end
+    local alpha = enabled and 1 or 0.45
+    local drawn = SKIN and SKIN.toggle and SKIN.toggle(self, 0, 0, TOGGLE_W, h, self.on == true, self._toggleColors, alpha)
+    if not drawn then
+        -- 框架缺席、版本不足或幾何過小時退回方框；開啟用琥珀填色
+        local s = math.min(16, h)
+        local bx = math.floor((TOGGLE_W - s) / 2)
+        local by = math.floor((h - s) / 2)
+        local bc = U.COL.border
+        self:drawRectBorder(bx, by, s, s, (bc.a or 1) * alpha, bc.r, bc.g, bc.b)
+        if self.on then
+            local ac = U.COL.accent
+            self:drawRect(bx + 3, by + 3, s - 6, s - 6, (ac.a or 1) * alpha, ac.r, ac.g, ac.b)
+        end
+    end
+    if self.label and self.label ~= "" then
+        local fh = U.fontH(UIFont.Small)
+        U.text(self, U.fit(self.label, math.max(0, w - TOGGLE_W - 8), UIFont.Small), TOGGLE_W + 8,
+            math.floor((h - fh) / 2), enabled and "text" or "textFaint", UIFont.Small)
+    end
+    if self.hint or self.mvscTip then
+        W.tip(self, hover and self.hint or nil)
+    end
 end
 
 -- ---------------------------------------------------------------- 搜尋框：圓角底＋放大鏡圖示＋提示字
@@ -332,17 +467,58 @@ function W.list(parent, x, y, w, h, rowH, drawFn, target, onClick)
     return l
 end
 
--- 列底：選中＝selected 圓角底＋左側琥珀 3px；懸停＝hover
-function W.rowBg(list, y, item, selected)
+-- 列底：選中＝selected 圓角底＋左側琥珀 3px；懸停＝hover。選用第 5 參數（...）可指定可變列高
+function W.rowBg(list, y, item, selected, ...)
     local w = list:getWidth() - (list.vscroll and list.vscroll:isVisible() and 14 or 0)
-    local h = list.itemheight
+    local h = (...) or (item and item.height) or list.itemheight
     if selected then
-        U.fill(list, 4, y + 2, w - 8, h - 4, "selected")
-        U.fill(list, 4, y + 6, 3, h - 12, "accent", "rect")
+        U.fill(list, 4, y + 2, w - 8, h - 4, "selected", nil)
+        U.fill(list, 4, y + 6, 3, math.max(0, h - 12), "accent", "rect")
     elseif list.mouseoverselected == item.index then
-        U.fill(list, 4, y + 2, w - 8, h - 4, "hover")
+        U.fill(list, 4, y + 2, w - 8, h - 4, "hover", nil)
     end
     return w
+end
+
+-- 表頭列高：createChildren 排版預留空間與 W.header 繪製共用
+function W.headerH()
+    return U.fontH(UIFont.Small) + 10
+end
+
+-- 表頭列（五張表共用）：well 底＋灰字，不排序、不畫箭頭。回傳列高。
+-- cols = { { text = "欄名", x = 相對表頭左緣偏移, w = 欄寬(選用), align = "left"|"right"|"center" }, ... }
+-- 也接受陣列簡寫 { text, x, w, align }
+function W.header(el, x, y, w, cols)
+    local fh = U.fontH(UIFont.Small)
+    local h = W.headerH()
+    U.fill(el, x, y, w, h, "well", "rect")
+    U.fill(el, x, y + h - 1, w, 1, "selected", "rect")
+    local ty = y + math.floor((h - fh) / 2)
+    local tm = getTextManager()
+    for _, col in ipairs(cols or {}) do
+        local text = col.text or col[1]
+        if text and text ~= "" then
+            local cx = col.x or col[2] or 0
+            local cw = col.w or col[3]
+            local align = col.align or col[4] or "left"
+            if align == "right" then
+                if cw then
+                    U.textRight(el, U.fit(text, math.max(0, cw), UIFont.Small), x + cx + cw, ty, "textMuted", UIFont.Small)
+                else
+                    U.textRight(el, text, x + cx, ty, "textMuted", UIFont.Small)
+                end
+            elseif align == "center" then
+                local avail = math.max(0, cw or (w - cx))
+                local fit = U.fit(text, avail, UIFont.Small)
+                local tw = tm:MeasureStringX(UIFont.Small, fit)
+                U.text(el, fit, x + cx + math.floor((avail - tw) / 2), ty, "textMuted", UIFont.Small)
+            else
+                local avail = math.max(0, cw or (w - cx - 6))
+                U.text(el, U.fit(text, avail, UIFont.Small), x + cx, ty, "textMuted", UIFont.Small)
+            end
+        end
+    end
+    return h
 end
 
 -- ---------------------------------------------------------------- 對話框（確認／輸入數字／訊息清單）
@@ -433,23 +609,89 @@ function Dialog:prerender()
     end
 end
 
--- ---------------------------------------------------------------- 彈出選單（取代原版右鍵選單：分組、可捲動）
+-- ---------------------------------------------------------------- 彈出選單（取代原版右鍵選單：分組、可捲動、選用搜尋框）
 MVSC_Picker = ISPanel:derive("MVSC_Picker")
 local Picker = MVSC_Picker
 
--- groups = { { title = "...", items = { { label, value } } } }
-function W.picker(x, y, groups, target, onPick)
-    local fh = U.fontH()
-    local rows = {}
-    for _, g in ipairs(groups) do
-        rows[#rows + 1] = { header = g.title }
-        for _, it in ipairs(g.items) do rows[#rows + 1] = { label = it[1], value = it[2] } end
+local function normalizePickerGroups(groups)
+    local out = {}
+    for _, g in ipairs(groups or {}) do
+        local items = {}
+        for _, it in ipairs(g.items or {}) do
+            local label = it[1]
+            if label == nil then label = it.label end
+            local value = it[2]
+            if value == nil then value = it.value end
+            local sub = it[3]
+            if sub == nil then sub = it.sub end
+            items[#items + 1] = { label = tostring(label or ""), value = value, sub = sub and tostring(sub) or nil }
+        end
+        out[#out + 1] = { title = g.title, items = items }
     end
-    local w = 300
-    local h = math.min(#rows * (fh + 10) + 16, 420)
-    local sh = getCore():getScreenHeight()
-    local p = Picker:new(x, math.min(y, sh - h - 10), w, h)
-    p.rows, p.target, p.onPick = rows, target, onPick
+    return out
+end
+
+local function filterPickerRows(groups, query, fh, hideEmpty)
+    local q = string.lower(query or "")
+    local rows, totalH = {}, 0
+    for _, g in ipairs(groups) do
+        local matched = {}
+        for _, it in ipairs(g.items) do
+            if q == ""
+                or string.find(string.lower(it.label), q, 1, true)
+                or (it.sub and string.find(string.lower(it.sub), q, 1, true))
+                or (type(it.value) == "string" and string.find(string.lower(it.value), q, 1, true)) then
+                matched[#matched + 1] = it
+            end
+        end
+        if #matched > 0 or (q == "" and not hideEmpty) then
+            local hasHeader = g.title ~= nil and g.title ~= ""
+            if hasHeader then
+                local hh = fh + 10
+                rows[#rows + 1] = { header = g.title, h = hh }
+                totalH = totalH + hh
+            end
+            for _, it in ipairs(matched) do
+                local rh = (it.sub and it.sub ~= "") and (fh * 2 + 12) or (fh + 10)
+                rows[#rows + 1] = { label = it.label, value = it.value, sub = it.sub, indented = hasHeader, h = rh }
+                totalH = totalH + rh
+            end
+        end
+    end
+    return rows, totalH
+end
+
+-- groups = { { title = "..." (可省略), items = { { label, value, sub? } } } }
+-- 選用第 6 參數（...）為 opts = { width = number, search = bool|string, maxHeight = number, selected = value, anchorTop = y, onClose = fn(picker) }
+function W.picker(x, y, groups, target, onPick, ...)
+    local opts = ...
+    opts = type(opts) == "table" and opts or nil
+    local fh = U.fontH(UIFont.Small)
+    local norm = normalizePickerGroups(groups)
+    local hasSearch = opts ~= nil and opts.search ~= nil and opts.search ~= false
+    local rows, totalH = filterPickerRows(norm, "", fh, hasSearch)
+    local w = (opts and opts.width) or 300
+    local topH = hasSearch and (W.ctrlH() + 6) or 0
+    local maxH = (opts and opts.maxHeight) or 420
+    local contentH = hasSearch and math.max(totalH, (fh + 10) * 3) or totalH
+    local h = math.min(topH + contentH + 16, maxH)
+    local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
+    local px = math.max(10, math.min(x, sw - w - 10))
+    local py = y
+    if py + h > sh - 10 then
+        if opts and opts.anchorTop and opts.anchorTop - h - 4 >= 10 then
+            py = opts.anchorTop - h - 4
+        else
+            py = math.max(10, sh - h - 10)
+        end
+    end
+    local p = Picker:new(px, py, w, h)
+    p.groups, p.rows, p.target, p.onPick = norm, rows, target, onPick
+    p.searchHint = hasSearch and opts.search or nil
+    if opts then p.selectedValue = opts.selected end
+    p.anchor = opts and opts.anchor or nil
+    p.onClose = opts and opts.onClose or nil
+    p.query = ""
     p.background = false
     p:initialise()
     p:addToUIManager()
@@ -458,35 +700,239 @@ function W.picker(x, y, groups, target, onPick)
 end
 
 function Picker:createChildren()
-    local fh = U.fontH()
-    self.list = W.list(self, 6, 8, self.width - 12, self.height - 16, fh + 10, Picker.drawRow, self, Picker.onRow)
-    for _, r in ipairs(self.rows) do self.list:addItem(r.header or r.label, r) end
+    local fh = U.fontH(UIFont.Small)
+    local listY = 8
+    if self.searchHint ~= nil then
+        local ch = W.ctrlH()
+        local ph = type(self.searchHint) == "string" and self.searchHint or ""
+        self.search = W.search(self, 6, 8, self.width - 12, ch, ph)
+        local picker = self
+        self.search.entry.onOtherKey = function(_, key)
+            if key == Keyboard.KEY_ESCAPE then picker:dismiss("escape") end
+        end
+        ISTextEntryBox.focus(self.search.entry)
+        listY = 8 + ch + 6
+    end
+    self.list = W.list(self, 6, listY, self.width - 12, math.max(fh + 10, self.height - listY - 8), fh + 10,
+        Picker.drawRow, self, Picker.onRow)
+    self.list.picker = self
+    self:applyFilter()
+end
+
+function Picker:applyFilter()
+    local fh = U.fontH(UIFont.Small)
+    local hideEmpty = self.search ~= nil
+    local rows, totalH = filterPickerRows(self.groups, self.query, fh, hideEmpty)
+    self.rows = rows
+    self.list:clear()
+    for _, r in ipairs(rows) do
+        local row = self.list:addItem(r.header or r.label, r)
+        row.height = r.h
+    end
+    self.list:setScrollHeight(totalH)
+    self.list:setYScroll(0)
+end
+
+function Picker:dismiss(...)
+    local reason = ...
+    self:removeFromUIManager()
+    if self.onClose then
+        local fn = self.onClose
+        self.onClose = nil
+        fn(self, reason)
+    end
 end
 
 function Picker:onRow(r)
     if r.header then return end
-    self:removeFromUIManager()
+    self:dismiss("pick")
     if self.onPick then self.onPick(self.target, r.value) end
 end
 
 function Picker.drawRow(list, y, item)
     local r = item.item
+    local fh = U.fontH(UIFont.Small)
+    local h = r.h or list.itemheight
     if r.header then
-        U.text(list, r.header, 10, y + 5, "textMuted")
-    else
-        W.rowBg(list, y, item, false)
-        U.text(list, U.fit(r.label, list:getWidth() - 40), 22, y + 5, "text")
+        U.text(list, U.fit(r.header, math.max(0, list:getWidth() - 24), UIFont.Small), 10, y + math.floor((h - fh) / 2), "textMuted", UIFont.Small)
+        return y + h
     end
-    return y + list.itemheight
+    local sel = list.picker ~= nil and list.picker.selectedValue ~= nil and r.value == list.picker.selectedValue
+    local w = W.rowBg(list, y, item, sel, h)
+    local tx = r.indented and 22 or 12
+    local avail = math.max(0, w - tx - 14)
+    if r.sub and r.sub ~= "" then
+        U.text(list, U.fit(r.label, avail, UIFont.Small), tx, y + 4, sel and "accent" or "text", UIFont.Small)
+        U.text(list, U.fit(r.sub, avail, UIFont.Small), tx, y + fh + 6, "textMuted", UIFont.Small)
+    else
+        U.text(list, U.fit(r.label, avail, UIFont.Small), tx, y + math.floor((h - fh) / 2), sel and "accent" or "text", UIFont.Small)
+    end
+    return y + h
 end
 
 function Picker:prerender()
-    U.fill(self, 0, 0, self.width, self.height, { r = 0.10, g = 0.10, b = 0.11, a = 0.98 })
-    U.border(self, 0, 0, self.width, self.height, { r = 1, g = 1, b = 1, a = 0.16 })
+    if self.anchor and self.anchor.isReallyVisible and not self.anchor:isReallyVisible() then
+        self:dismiss("anchor")
+        return
+    end
+    if self.search then
+        -- 中文輸入法組字送出不觸發 onTextChange（家族 pitfalls UI 段）：每幀比對文字
+        local q = self.search:getText()
+        if q ~= self.query then
+            self.query = q
+            self:applyFilter()
+        end
+    end
+    if SKIN and SKIN.solidFill then
+        SKIN.solidFill(self, 0, 0, self.width, self.height, U.COL.surface, nil)
+    else
+        -- 退回時疊畫兩層 surface，避免浮層文字被後方表格透字干擾
+        U.fill(self, 0, 0, self.width, self.height, "surface", nil)
+        U.fill(self, 0, 0, self.width, self.height, "surface", nil)
+    end
+    U.border(self, 0, 0, self.width, self.height, "border", nil)
 end
 
--- 點到外面就關
-function Picker:onMouseDownOutside() self:removeFromUIManager() end
+-- 點到外面就關。UIElement.java:1079-1104：子元件（搜尋框、清單）消費點擊時也會以內部座標呼叫父層 onMouseDownOutside，
+-- 必須先排除落在自身範圍內的座標，否則點擊搜尋框會立刻把彈出選單關掉
+function Picker:onMouseDownOutside(x, y)
+    if x ~= nil and y ~= nil and x >= 0 and x < self.width and y >= 0 and y < self.height then return end
+    self:dismiss("outside")
+end
+
+-- ---------------------------------------------------------------- 下拉選單（secondary 按鈕＋尾端箭頭，按下開 W.picker）
+MVSC_Dropdown = MVSC_Button:derive("MVSC_Dropdown")
+local Dropdown = MVSC_Dropdown
+
+-- opts = { items = { { label, value, sub? } } | groups = { { title?, items } } | fn() -> groups,
+--          value = 初始值, get = fn() -> 目前值（選用，每幀同步）, placeholder = "...",
+--          target = 回呼物件, onChange = fn(target, value, dropdown),
+--          search = bool|string, menuWidth = number, maxHeight = number, hint = string }
+function W.dropdown(parent, x, y, w, h, opts)
+    opts = opts or {}
+    local d = Dropdown:new(x, y, w, h, "", nil, nil)
+    d.width = w
+    d.style = "secondary"
+    d.trailIcon = "chevronDown"
+    d.opts = opts
+    d.target = d
+    d.onclick = Dropdown.openMenu
+    d.hint = opts.hint
+    if opts.get then d.value = opts.get() else d.value = opts.value end
+    d._synced = true
+    d._shownVal = d.value
+    d:setTitle(d:findLabel(d.value))
+    d:initialise()
+    d:instantiate()
+    parent:addChild(d)
+    return d
+end
+
+local function dropdownGroups(opts)
+    if type(opts.groups) == "function" then return opts.groups() or {} end
+    if opts.groups then return opts.groups end
+    return { { items = opts.items or {} } }
+end
+
+function Dropdown:findLabel(value)
+    local groups = dropdownGroups(self.opts)
+    for _, g in ipairs(groups) do
+        for _, it in ipairs(g.items or {}) do
+            local iv = it[2]
+            if iv == nil then iv = it.value end
+            if iv == value then
+                local lbl = it[1]
+                if lbl == nil then lbl = it.label end
+                return tostring(lbl or "")
+            end
+        end
+    end
+    return self.opts.placeholder or ""
+end
+
+function Dropdown:getValue()
+    if self.opts.get then return self.opts.get() end
+    return self.value
+end
+
+function Dropdown:setValue(value)
+    self.value = value
+    self._shownVal = value
+    self._synced = true
+    self:setTitle(self:findLabel(value))
+end
+
+function Dropdown:setItems(items)
+    self.opts.items = items
+    self.opts.groups = nil
+    self:setTitle(self:findLabel(self:getValue()))
+end
+
+function Dropdown:setGroups(groups)
+    self.opts.groups = groups
+    self:setTitle(self:findLabel(self:getValue()))
+end
+
+function Dropdown:prerender()
+    if self.opts.get then
+        local v = self.opts.get()
+        if not self._synced or v ~= self._shownVal then
+            self.value = v
+            self._shownVal = v
+            self._synced = true
+            self:setTitle(self:findLabel(v))
+        end
+    end
+end
+
+function Dropdown:onMouseUpOutside(x, y)
+    self.pressed = false
+    self._skipNextOpen = false
+end
+
+function Dropdown:openMenu()
+    if self._skipNextOpen then
+        self._skipNextOpen = false
+        return
+    end
+    if self.activePicker then
+        self.activePicker:dismiss("reopen")
+    end
+    local o = self.opts
+    local dd = self
+    local groups = dropdownGroups(o)
+    local p
+    p = W.picker(self:getAbsoluteX(), self:getAbsoluteY() + self.height + 4, groups, self, Dropdown.onPicked, {
+        width = o.menuWidth or self.width,
+        search = o.search,
+        maxHeight = o.maxHeight,
+        selected = self:getValue(),
+        anchorTop = self:getAbsoluteY(),
+        anchor = self,
+        onClose = function(_, reason)
+            if dd.activePicker == p then
+                -- 點在按鈕本身而觸發 picker 關閉時，跳過緊接著的 mouseUp 重開
+                if reason == "outside" then
+                    local mx, my = getMouseX(), getMouseY()
+                    local ax, ay = dd:getAbsoluteX(), dd:getAbsoluteY()
+                    if mx >= ax and mx < ax + dd.width and my >= ay and my < ay + dd.height then
+                        dd._skipNextOpen = true
+                    end
+                end
+                dd.activePicker = nil
+                dd.active = false
+            end
+        end,
+    })
+    self.activePicker = p
+    self.active = true
+end
+
+function Dropdown:onPicked(value)
+    self._skipNextOpen = false
+    self:setValue(value)
+    if self.opts.onChange then self.opts.onChange(self.opts.target, value, self) end
+end
 
 -- ---------------------------------------------------------------- 視窗外殼：圓角 surface、自繪標題列、可拖曳
 MVSC_Window = ISPanel:derive("MVSC_Window")

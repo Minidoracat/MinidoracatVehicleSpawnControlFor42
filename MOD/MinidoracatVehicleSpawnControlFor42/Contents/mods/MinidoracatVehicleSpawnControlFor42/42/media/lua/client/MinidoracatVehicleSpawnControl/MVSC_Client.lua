@@ -7,10 +7,13 @@ local C = {}
 M.Client = C
 M.NET_MODULE = "MinidoracatVehicleSpawnControl"
 
-C.data = nil      -- { revision, base = { zones, aliasOf }, catalog, info, config, status, history }
-C.draft = nil     -- raw 設定（與 config.json 同格式），面板編輯的對象
-C.draftBase = nil -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
-C.latest = nil    -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
+C.data = nil        -- { revision, base = { zones, aliasOf }, catalog, info, config, status, history, respawn, loadedAt, backupSlots }
+C.draft = nil       -- raw 設定（與 config.json 同格式），面板編輯的對象
+C.draftBase = nil   -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
+C.latest = nil      -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
+C.version = 0
+C.sentVersion = nil -- 套用送出當下的草稿版本；快照抵達時比對決定是否取代草稿（還原時為 nil）
+C.applying = nil
 C.listeners = {}
 
 -- ---------------------------------------------------------------- 傳輸
@@ -79,18 +82,31 @@ local function finishSnapshot(args)
     for full, v in pairs(L.vehicles) do v.display = localName(v, full) end
     local dirty = C.hasChanges()
     -- 補車統計（伺服器回報幾秒前補的，換成本機時間，客戶端與伺服器的時鐘不必一致）
+    local now = getTimestampMs()
     local respawn = args.respawn
     if type(respawn) == "table" and type(respawn.recent) == "table" then
-        for _, e in ipairs(respawn.recent) do e.atMs = getTimestampMs() - (tonumber(e.ago) or 0) * 1000 end
+        for _, e in ipairs(respawn.recent) do e.atMs = now - (tonumber(e.ago) or 0) * 1000 end
     end
     C.data = { revision = args.revision, base = base, catalog = L.vehicles, info = buildInfo(L.vehicles),
         config = args.config or M.toRaw(M.defaultConfig()), status = args.status or {}, history = args.history or {},
-        respawn = type(respawn) == "table" and respawn or nil }
+        respawn = type(respawn) == "table" and respawn or nil, loadedAt = now, backupSlots = tonumber(args.backupSlots) }
     C.loading = nil
     seen(args.revision)
-    -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；和新設定已經一樣就等於沒有編輯，換成新快照
-    if not dirty or C.replaceDraft or not C.hasChanges() then C.draft, C.draftBase = M.copy(C.data.config), args.revision end
+    -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；套用送出到快照之間的編輯也保留，並改以剛套用的修訂為基準；
+    -- 和新設定已經一樣就等於沒有編輯，換成新快照
+    local rd = C.replaceDraft
     C.replaceDraft = nil
+    local replace
+    if rd then
+        replace = rd.version == nil or rd.version == C.version
+    else
+        replace = not dirty
+    end
+    if replace or not C.hasChanges() then
+        C.draft, C.draftBase = M.copy(C.data.config), args.revision
+    elseif rd then
+        C.draftBase = rd.revision
+    end
     C.version = (C.version or 0) + 1
     syncStale()
     emit("loaded", args)
@@ -111,8 +127,11 @@ C.handlers = {
         finishSnapshot(args)
     end,
     applyResult = function(args)
-        -- 套用成功：下一份快照直接成為草稿。草稿本身不清空——快照送達前面板每幀都還在讀它
-        if args.ok then C.replaceDraft = true end
+        C.applying = nil
+        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原時 sentVersion 為 nil，一律取代）。
+        -- 草稿本身不清空——快照送達前面板每幀都還在讀它
+        if args.ok then C.replaceDraft = { version = C.sentVersion, revision = args.revision } end
+        C.sentVersion = nil
         -- 過期拒絕帶著伺服器目前的修訂：就算漏收了 changed，放棄時也知道要重新載入
         if args.stale then
             seen(args.revision)
@@ -140,6 +159,7 @@ C.handlers = {
     -- 已收到 begin 的載入是另一次獲准的請求（回覆之間沒有先後保證），不取消
     denied = function(args)
         if args.cmd == "hello" and C.loading and not C.loading.sync then C.loading = nil end
+        if args.cmd == "apply" or args.cmd == "restore" then C.applying = nil end
         emit("denied", args)
     end,
     spawnResult = function(args) emit("spawnResult", args) end,
@@ -166,7 +186,7 @@ function C.revisionOrigin()
 end
 
 -- ---------------------------------------------------------------- 草稿
--- 用 M.changes（不是路徑級的 M.diff）：數量要和「未套用變更」列出的明細一致，設定檔明寫倍率 1 與沒寫算相同。
+-- 用 M.changes：數量要和「未套用變更」列出的明細一致，設定檔明寫倍率 1 與沒寫算相同。
 -- 面板每幀問好幾次：草稿的修改都經過 touched／discard／快照（C.version 遞增），依版本與兩份表快取
 function C.changes()
     if not (C.data and C.draft) then return {} end
@@ -182,10 +202,24 @@ function C.hasChanges()
     return #C.changes() > 0
 end
 
+-- 有未套用變更的區域集合 { [zone] = true }；依 C.changes() 回傳的表身分快取（不用 tostring，Kahlua 會逐筆串表）
+function C.changedZones()
+    local list = C.changes()
+    if C.changedZonesFor ~= list then
+        local set = {}
+        for _, e in ipairs(list) do
+            if e.z then set[e.z] = true end
+        end
+        C.changedZonesFor, C.changedZonesSet = list, set
+    end
+    return C.changedZonesSet
+end
+
 -- 伺服器在編輯期間換了修訂而手上的快照還是舊的：放棄後重新載入，回到伺服器目前的設定
 function C.discard()
     if not C.data then return end
     local reload = C.latest ~= nil and C.latest ~= C.data.revision
+    C.replaceDraft = nil
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = (C.version or 0) + 1
@@ -193,14 +227,19 @@ function C.discard()
     if reload then C.request() end
 end
 
-function C.apply(force)
+-- seen：確認覆寫時使用者看過的伺服器修訂號；nil（或非數字）時送 draftBase
+function C.apply(seen)
     if not (C.data and C.draft) then return end
-    C.send("apply", { base = C.draftBase, config = C.draft, force = force == true })
+    C.sentVersion = C.version
+    C.applying = true
+    C.send("apply", { base = tonumber(seen) or C.draftBase, config = C.draft })
 end
 
 -- 還原成功會以新快照取代草稿，有未套用的編輯時不送（面板同時停用按鈕並說明）
 function C.restore(revision)
     if C.hasChanges() then return end
+    C.sentVersion = nil
+    C.applying = true
     C.send("restore", { revision = revision })
 end
 
@@ -247,18 +286,47 @@ function C.batch(fn)
     if not ok then error(err) end
 end
 
+-- 撤銷單一未套用變更（e 為 M.changes / C.changes 的一項）
+function C.revert(e)
+    if not (C.draft and e) then return false end
+    if not M.revert(C.draft, e) then return false end
+    touched()
+    return true
+end
+
 local function zoneEntry(zone)
     C.draft.zones[zone] = C.draft.zones[zone] or {}
     return C.draft.zones[zone]
 end
 
--- 設區域權重；等於原始權重就移除覆寫（草稿保持最小）
+local function cleanZoneWeights(zone)
+    local z = C.draft.zones[zone]
+    if not z then return end
+    if z.weights then
+        local empty = true -- Kahlua 沒有 next()
+        for _ in pairs(z.weights) do empty = false break end
+        if empty then z.weights = nil end
+    end
+    local zEmpty = true
+    for _ in pairs(z) do zEmpty = false break end
+    if zEmpty then C.draft.zones[zone] = nil end
+end
+
+-- 設區域權重；等於原始權重（或原分布沒有此車且設為 0）就移除覆寫（草稿保持最小）
 function C.setWeight(zone, script, w)
     w = math.max(0, math.floor(w * 100 + 0.5) / 100)
-    local z = zoneEntry(zone)
     local orig = C.data.base.zones[zone] and C.data.base.zones[zone].vehicles[script]
-    z.weights = z.weights or {}
-    if orig and orig.spawnChance == w then z.weights[script] = nil else z.weights[script] = w end
+    if (orig and orig.spawnChance == w) or (not orig and w == 0) then
+        local z = C.draft.zones[zone]
+        if z and z.weights then
+            z.weights[script] = nil
+            cleanZoneWeights(zone)
+        end
+    else
+        local z = zoneEntry(zone)
+        z.weights = z.weights or {}
+        z.weights[script] = w
+    end
     touched()
 end
 
@@ -290,6 +358,7 @@ function C.resetZoneWeights(zone, scripts)
     local z = C.draft.zones[zone]
     if z and z.weights then
         for _, s in ipairs(scripts) do z.weights[s] = nil end
+        cleanZoneWeights(zone)
     end
     touched()
 end
@@ -372,6 +441,42 @@ function C.baseShare(zone, script)
     end
     local z = C.baseShares[zone]
     return z and z[script] or 0
+end
+
+-- 目前已套用設定（C.data.config）算出的生效表與各區占比（0–1）；每份快照算一次並快取
+local function ensureCurrent()
+    if not C.data then return nil, nil end
+    if C.currentFor ~= C.data then
+        local cfg = M.validate(C.data.config, { zones = C.data.base.zones, aliasOf = C.data.base.aliasOf, scripts = C.data.info.scripts })
+        cfg = cfg or M.defaultConfig()
+        local built = M.build(C.data.base, cfg, C.data.info)
+        local shares = {}
+        for name, z in pairs(built) do
+            local total, s = 0, {}
+            for _, def in pairs(z.vehicles) do total = total + def.spawnChance end
+            for script, def in pairs(z.vehicles) do s[script] = total > 0 and def.spawnChance / total or 0 end
+            shares[name] = s
+        end
+        C.currentFor, C.currentBuilt, C.currentShares = C.data, built, shares
+    end
+    return C.currentBuilt, C.currentShares
+end
+
+-- 目前伺服器已套用設定下某車在某區的占比 0–1（同 C.baseShare）；不在該區或尚未載入回 0
+function C.currentShare(zone, script)
+    local _, shares = ensureCurrent()
+    local z = shares and shares[zone]
+    return z and z[script] or 0
+end
+
+-- 目前伺服器已套用設定下某區的參數值；沒寫時退回引擎預設（與 C.paramOf 同單位與退回規則）
+function C.currentParam(zone, param)
+    local built = ensureCurrent()
+    local z = built and built[zone]
+    if not z then return nil end
+    local v = z.params[param]
+    if v == nil then return M.PARAM_DEFAULTS[param] end
+    return v
 end
 
 function C.isEnabled(script)

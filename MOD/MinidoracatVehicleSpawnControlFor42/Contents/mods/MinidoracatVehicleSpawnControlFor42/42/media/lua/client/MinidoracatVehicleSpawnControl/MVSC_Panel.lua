@@ -2,104 +2,475 @@
 require "ISUI/ISPanel"
 require "ISUI/ISScrollingListBox"
 require "MinidoracatVehicleSpawnControl/MVSC_Widgets"
+require "MinidoracatVehicleSpawnControl/MVSC_Review"
 require "MinidoracatVehicleSpawnControl/MVSC_VehicleTab"
 require "MinidoracatVehicleSpawnControl/MVSC_ZoneTab"
 require "MinidoracatVehicleSpawnControl/MVSC_RespawnTab"
 
 local M = MinidoracatVehicleSpawnControl
 local C, U, W = M.Client, M.UI, M.W
+local Review = MVSC_Review
 local T = U.T
 local PAD = W.PAD
 local IN = 12
+local CONFIG_FOLDER = "Zomboid/Lua/MinidoracatVehicleSpawnControl/"
 
 -- ---------------------------------------------------------------- 設定檔同步
 MVSC_SyncView = ISPanel:derive("MVSC_SyncView")
 local Sync = MVSC_SyncView
+
+local SYNC_CARDS = {
+    { file = "catalog.json", title = "SyncCardCatalogTitle", desc = "SyncCardCatalogDesc" },
+    { file = "config.json", title = "SyncCardConfigTitle", desc = "SyncCardConfigDesc" },
+    { file = "status.json", title = "SyncCardStatusTitle", desc = "SyncCardStatusDesc" },
+}
+local SYNC_FILTERS = {
+    { id = "all", key = "SyncFilterAll" },
+    { id = "error", key = "SyncFilterError" },
+    { id = "warning", key = "SyncFilterWarning" },
+    { id = "new", key = "SyncFilterNew" },
+}
 
 function Sync:new(x, y, w, h)
     local o = ISPanel:new(x, y, w, h)
     setmetatable(o, self)
     self.__index = self
     o.background = false
+    o.filter = "all"
+    o.counts = { all = 0, error = 0, warning = 0, new = 0 }
     return o
 end
 
--- 版面由上往下累加，避免字級不同時重疊
-function Sync:createChildren()
-    local FH, FM = U.fontH(), U.fontH(UIFont.Medium)
+-- 左卡由上往下累加並依高度自動切換 compact（compact 時三張說明卡改單行、說明進 W.tip）
+function Sync:calcLeftLayout(compact, leftW)
+    local fh = U.fontH(UIFont.Small)
+    local fm = U.fontH(UIFont.Medium)
     local ch = W.ctrlH()
-    local y = IN
-    local L = {}
-    L.head = y; y = y + FM + 6
-    L.detail = y; y = y + FH + 4
-    L.path = y; y = y + FH + 4
-    L.hint = y; y = y + FH + IN * 2
-    L.policyLabel = y; y = y + FH + 8
-    L.policy = y; y = y + ch + IN * 2
-    L.listLabel = y; y = y + FH + 8
-    L.list = y
+    local tm = getTextManager()
+    local pad = compact and 8 or IN
+    local gap = compact and 4 or 8
+    local cardGap = compact and 3 or 6
+    local iw = leftW - pad * 2
+    local L = { compact = compact, pad = pad, iw = iw, leftW = leftW, cards = {} }
+
+    local y = pad
+    local reloadText = T("SyncReload", nil, nil, nil, nil)
+    local reloadW = math.min(math.floor(iw * 0.48), math.max(100, tm:MeasureStringX(UIFont.Small, reloadText) + 38))
+    L.reloadX = leftW - pad - reloadW
+    L.reloadY = y
+    L.reloadW = reloadW
+    L.headY = y
+    y = y + math.max(fm, ch) + (compact and 3 or 4)
+    L.detailY = y
+    y = y + fh + gap
+
+    if not compact then
+        L.extHeadY = y
+        y = y + fh + 4
+    end
+    local cardH = compact and (fh + 10) or (fh * 2 + 16)
+    for i, c in ipairs(SYNC_CARDS) do
+        L.cards[i] = { x = pad, y = y, w = iw, h = cardH, file = c.file, titleKey = c.title, descKey = c.desc }
+        y = y + cardH + (i < #SYNC_CARDS and cardGap or gap)
+    end
+
+    local folderLbl = T("SyncFolderLabel", nil, nil, nil, nil)
+    if compact then
+        local lw = math.min(math.floor(iw * 0.32), tm:MeasureStringX(UIFont.Small, folderLbl) + 8)
+        L.folderLabelY = y + math.floor((ch - fh) / 2)
+        L.folderLabelW = lw
+        L.folderBox = { x = pad + lw + 6, y = y, w = math.max(80, iw - lw - 6), h = ch }
+        y = y + ch + gap
+    else
+        L.folderLabelY = y
+        L.folderLabelW = iw
+        y = y + fh + 4
+        L.folderBox = { x = pad, y = y, w = iw, h = ch }
+        y = y + ch + gap
+    end
+
+    local pauseText = T("SyncPauseEmptyNote", nil, nil, nil, nil)
+    L.pauseFull = pauseText
+    L.pauseY = y
+    if compact then
+        L.pauseLines = { pauseText }
+        y = y + fh + gap
+    else
+        local wrapped = U.wrap(pauseText, math.max(60, iw - 24), UIFont.Small)
+        if #wrapped > 2 then wrapped = { wrapped[1], wrapped[2] } end
+        L.pauseLines = #wrapped > 0 and wrapped or { pauseText }
+        y = y + #L.pauseLines * (fh + 2) + gap
+    end
+
+    if not compact then
+        L.newHeadY = y
+        y = y + fh + 4
+    end
+    local polLbl = T("NewPolicy", nil, nil, nil, nil)
+    local keepTxt = T("NewKeep", nil, nil, nil, nil)
+    local disTxt = T("NewDisable", nil, nil, nil, nil)
+    local maxOptW = math.max(tm:MeasureStringX(UIFont.Small, keepTxt), tm:MeasureStringX(UIFont.Small, disTxt))
+    local lblW = tm:MeasureStringX(UIFont.Small, polLbl)
+    L.policyLabelFull = polLbl
+    L.menuW = math.min(iw, math.max(180, maxOptW + 44))
+    if lblW + 12 + maxOptW + 38 <= iw then
+        local ddW = maxOptW + 38
+        L.policyLabelY = y + math.floor((ch - fh) / 2)
+        L.policyLabelW = iw - ddW - 10
+        L.ddX, L.ddY, L.ddW = leftW - pad - ddW, y, ddW
+        y = y + ch + (compact and 3 or 6)
+    elseif not compact then
+        L.policyLabelY = y
+        L.policyLabelW = iw
+        y = y + fh + 4
+        L.ddX, L.ddY, L.ddW = pad, y, iw
+        y = y + ch + 6
+    else
+        local lw = math.min(lblW, math.floor(iw * 0.42))
+        local ddW = math.max(100, iw - lw - 8)
+        L.policyLabelY = y + math.floor((ch - fh) / 2)
+        L.policyLabelW = lw
+        L.ddX, L.ddY, L.ddW = leftW - pad - ddW, y, ddW
+        y = y + ch + 3
+    end
+
+    L.policyNoteFull = T("SyncNewPolicyNote", nil, nil, nil, nil)
+    L.policyNoteY = y
+    L.totalH = y + fh + pad
+    -- 極端窄高（例 720p 字級 5）：把政策底註收進下拉選單 tooltip，避免超出卡片底緣
+    if compact and L.totalH > self.height then
+        L.hidePolicyNote = true
+        L.totalH = y + pad
+    end
+    return L
+end
+
+function Sync:createChildren()
+    local fh = U.fontH(UIFont.Small)
+    local ch = W.ctrlH()
+    local leftW = math.floor((self.width - PAD) * 0.44)
+    local rightX = leftW + PAD
+    local rightW = self.width - rightX
+    local L = self:calcLeftLayout(false, leftW)
+    if L.totalH > self.height then L = self:calcLeftLayout(true, leftW) end
     self.L = L
-    W.button(self, self.width - IN - 220, IN, 220, ch, T("Reload"), self, Sync.onReload, "secondary", "reload")
-    local bw = 280
-    self.keepBtn = W.button(self, IN, L.policy, bw, ch, T("NewKeep"), self, Sync.onPolicy, "secondary")
-    self.keepBtn.mode = "keep"
-    self.disableBtn = W.button(self, IN + bw + PAD, L.policy, bw, ch, T("NewDisable"), self, Sync.onPolicy, "secondary")
-    self.disableBtn.mode = "disable"
-    self.lines = W.list(self, IN - 4, L.list, self.width - IN * 2 + 8, self.height - L.list - IN, FH + 12, Sync.drawLine)
+    self.compact = L.compact
+
+    local rPad = L.compact and 8 or IN
+    local R = { x = rightX, w = rightW, pad = rPad, iw = rightW - rPad * 2 }
+    R.headY = rPad
+    R.chipY = rPad + fh + 8
+    R.listY = R.chipY + ch + 8
+    R.footY = self.height - rPad - fh
+    R.listH = math.max((fh + 12) * 2, R.footY - R.listY - 6)
+    self.R = R
+
+    self.reloadBtn = W.button(self, L.reloadX, L.reloadY, L.reloadW, ch, T("SyncReload", nil, nil, nil, nil),
+        self, Sync.onReload, "secondary", "reload")
+    self.policyDd = W.dropdown(self, L.ddX, L.ddY, L.ddW, ch, {
+        items = {
+            { T("NewKeep", nil, nil, nil, nil), "keep" },
+            { T("NewDisable", nil, nil, nil, nil), "disable" },
+        },
+        get = function() return C.draft and C.draft.newVehicles or "keep" end,
+        target = self,
+        onChange = Sync.onPolicyChange,
+        menuWidth = L.menuW,
+        hint = L.hidePolicyNote and L.policyNoteFull or nil,
+    })
+
+    self.filterBtns = {}
+    for i, f in ipairs(SYNC_FILTERS) do
+        local b = W.button(self, rightX + rPad, R.chipY, 80, ch, T(f.key, "0", nil, nil, nil), self, Sync.onFilter, "chip", nil)
+        b.filterId = f.id
+        b.filterKey = f.key
+        b.active = f.id == self.filter
+        self.filterBtns[i] = b
+    end
+
+    local rowH = math.max(fh + 14, 28)
+    self.lines = W.list(self, rightX + rPad - 4, R.listY, R.iw + 8, R.listH, rowH, Sync.drawLine, nil, nil)
+    self.lines.syncView = self
+    self.lines.onMouseDown = Sync.onLineMouseDown
+    self.lines.onMouseDoubleClick = Sync.onLineDoubleClick
+    self:syncChips()
     self:refresh()
+end
+
+function Sync:syncChips()
+    local R = self.R
+    if not R then return end
+    local tm = getTextManager()
+    local gap = 6
+    local widths, total = {}, 0
+    for i, b in ipairs(self.filterBtns) do
+        local cnt = self.counts[b.filterId] or 0
+        local title = T(b.filterKey, tostring(cnt), nil, nil, nil)
+        b:setTitle(title)
+        b.active = b.filterId == self.filter
+        local bw = math.max(56, tm:MeasureStringX(UIFont.Small, title) + 22)
+        widths[i] = bw
+        total = total + bw + (i > 1 and gap or 0)
+    end
+    local scale = total > R.iw and (R.iw - gap * (#self.filterBtns - 1)) / math.max(1, total - gap * (#self.filterBtns - 1)) or 1
+    local x = R.x + R.pad
+    for i, b in ipairs(self.filterBtns) do
+        local bw = math.max(40, math.floor(widths[i] * scale))
+        b:setX(x)
+        b:setWidth(bw)
+        x = x + bw + gap
+    end
+end
+
+function Sync:rebuildLines()
+    if not C.data then return end
+    local st = C.data.status or {}
+    local errs = st.errors or {}
+    local warns = st.warnings or {}
+    local news = st.newVehicles or {}
+    self.counts = { all = #errs + #warns + #news, error = #errs, warning = #warns, new = #news }
+    self:syncChips()
+
+    local f = self.filter
+    self.lines:clear()
+    if f == "all" or f == "error" then
+        for _, e in ipairs(errs) do
+            self.lines:addItem(e, { kind = "error" }, e)
+        end
+    end
+    if f == "all" or f == "warning" then
+        for _, w in ipairs(warns) do
+            self.lines:addItem(w, { kind = "warning" }, w)
+        end
+    end
+    if f == "all" or f == "new" then
+        for _, s in ipairs(news) do
+            local v = C.data.catalog[s]
+            local name = v and v.display or s
+            self.lines:addItem(s, { kind = "new", full = s, name = name }, name .. " <LINE> " .. s)
+        end
+    end
 end
 
 function Sync:refresh()
     if not C.data then return end
-    local st = C.data.status or {}
-    self.lines:clear()
-    for _, e in ipairs(st.errors or {}) do self.lines:addItem(e, { kind = "error" }, e) end
-    for _, w in ipairs(st.warnings or {}) do self.lines:addItem(w, { kind = "warning" }, w) end
-    for _, s in ipairs(st.newVehicles or {}) do
-        local v = C.data.catalog[s]
-        self.lines:addItem(s, { kind = "new", name = v and v.display or s }, (v and v.display or s) .. " <LINE> " .. s)
+    self:rebuildLines()
+end
+
+function Sync:onFilter(button)
+    if button and button.filterId and button.filterId ~= self.filter then
+        self.filter = button.filterId
+        self:rebuildLines()
     end
 end
 
-function Sync:onPolicy(button) C.setNewVehicles(button.mode) end
+function Sync:onPolicyChange(value)
+    if C.draft then C.setNewVehicles(value) end
+end
+
 function Sync:onReload() C.request() end
 
+function Sync:openVehicle(full)
+    local p = self.panel or MVSC_Panel.instance
+    if p and full then p:showVehicle(full) end
+end
+
 function Sync:prerender()
-    W.card(self, 0, 0, self.width, self.height)
-    local mode = C.draft and C.draft.newVehicles or "keep"
-    self.keepBtn.active = mode == "keep"
-    self.disableBtn.active = mode == "disable"
+    W.card(self, 0, 0, self.L.leftW, self.height)
+    W.card(self, self.R.x, 0, self.R.w, self.height)
 end
 
 function Sync:render()
     if not C.data then return end
-    local L = self.L
+    local L, R = self.L, self.R
+    local fh = U.fontH(UIFont.Small)
+    local fm = U.fontH(UIFont.Medium)
+    local tm = getTextManager()
     local st = C.data.status or {}
     local failed = st.ok == false
-    local x = IN
-    if W.icon(self, failed and "close" or "clipboardCheck", x, L.head + 2, 20, failed and "errorText" or "text") then x = x + 28 end
-    U.text(self, failed and T("SyncFailed") or T("SyncOk"), x, L.head, failed and "errorText" or "text", UIFont.Medium)
-    local src, at = st.source, st.checkedAt -- 被拒時描述那次失敗的檢查
+    local mx, my = self:getMouseX(), self:getMouseY()
+    local overSelf = self:isMouseOver()
+    local tip = nil
+
+    -- 左卡：狀態標題與目前修訂行
+    local x = L.pad
+    if W.icon(self, failed and "close" or "clipboardCheck", x, L.headY + math.floor((math.max(fm, W.ctrlH()) - 20) / 2), 20, failed and "errorText" or "text") then
+        x = x + 26
+    end
+    local headText = failed and T("SyncFailed", nil, nil, nil, nil) or T("SyncOk", nil, nil, nil, nil)
+    local headMaxW = math.max(40, L.reloadX - x - 8)
+    local headFit = U.fit(headText, headMaxW, UIFont.Medium)
+    U.text(self, headFit, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - fm) / 2), failed and "errorText" or "text", UIFont.Medium)
+    if overSelf and headFit ~= headText and mx >= L.pad and mx < L.reloadX and my >= L.headY and my < L.headY + math.max(fm, W.ctrlH()) then
+        tip = headText
+    end
+
+    local src, at = st.source, st.checkedAt
     if not failed then src, at = C.revisionOrigin() end
-    U.text(self, T("SyncDetail", tostring(st.revision or C.data.revision), U.sourceLabel(src), U.ago(at)), IN, L.detail, "textMuted")
-    U.text(self, T("ConfigPath") .. "  Zomboid/Lua/MinidoracatVehicleSpawnControl/config.json", IN, L.path, "textMuted")
-    U.text(self, U.fit(T("SyncHint"), self.width - IN * 2), IN, L.hint, "textFaint")
-    U.text(self, T("NewPolicy"), IN, L.policyLabel, "text")
-    U.text(self, T("SyncList"), IN, L.listLabel, "text")
-    if #self.lines.items == 0 then U.text(self, T("SyncNothing"), IN + 8, L.list + 8, "textFaint") end
+    local detailText = T("SyncCurrentRev", tostring(st.revision or C.data.revision), U.sourceLabel(src), U.ago(at), nil)
+    local detailFit = U.fit(detailText, L.iw, UIFont.Small)
+    U.text(self, detailFit, L.pad, L.detailY, "textMuted", UIFont.Small)
+    if overSelf and detailFit ~= detailText and mx >= L.pad and mx < L.leftW - L.pad and my >= L.detailY and my < L.detailY + fh then
+        tip = detailText
+    end
+
+    -- 三張說明卡（catalog.json／config.json／status.json）
+    if L.extHeadY then
+        U.text(self, U.fit(T("SyncExternalHead", nil, nil, nil, nil), L.iw, UIFont.Small), L.pad, L.extHeadY, "textMuted", UIFont.Small)
+    end
+    for _, c in ipairs(L.cards) do
+        W.card(self, c.x, c.y, c.w, c.h)
+        local title = T(c.titleKey, nil, nil, nil, nil)
+        local desc = T(c.descKey, nil, nil, nil, nil)
+        local fw = tm:MeasureStringX(UIFont.Small, c.file)
+        local availTitle = math.max(40, c.w - 20 - fw - 10)
+        local tFit = U.fit(title, availTitle, UIFont.Small)
+        if L.compact then
+            local ty = c.y + math.floor((c.h - fh) / 2)
+            U.text(self, tFit, c.x + 10, ty, "text", UIFont.Small)
+            U.textRight(self, c.file, c.x + c.w - 10, ty, "textMuted", UIFont.Small)
+            if overSelf and mx >= c.x and mx < c.x + c.w and my >= c.y and my < c.y + c.h then
+                tip = title .. " (" .. c.file .. ") <LINE> " .. desc
+            end
+        else
+            U.text(self, tFit, c.x + 10, c.y + 7, "text", UIFont.Small)
+            U.textRight(self, c.file, c.x + c.w - 10, c.y + 7, "text", UIFont.Small)
+            local dFit = U.fit(desc, c.w - 20, UIFont.Small)
+            U.text(self, dFit, c.x + 10, c.y + 7 + fh + 3, "textMuted", UIFont.Small)
+            if overSelf and (tFit ~= title or dFit ~= desc) and mx >= c.x and mx < c.x + c.w and my >= c.y and my < c.y + c.h then
+                tip = title .. " (" .. c.file .. ") <LINE> " .. desc
+            end
+        end
+    end
+
+    -- 資料夾路徑框（唯讀文字）
+    local fb = L.folderBox
+    U.text(self, U.fit(T("SyncFolderLabel", nil, nil, nil, nil), L.folderLabelW, UIFont.Small), L.pad, L.folderLabelY, "textMuted", UIFont.Small)
+    U.fill(self, fb.x, fb.y, fb.w, fb.h, "well", nil)
+    U.border(self, fb.x, fb.y, fb.w, fb.h, "border", nil)
+    local pathFit = U.fit(CONFIG_FOLDER, math.max(20, fb.w - 16), UIFont.Small)
+    U.text(self, pathFit, fb.x + 8, fb.y + math.floor((fb.h - fh) / 2), "text", UIFont.Small)
+    if overSelf and pathFit ~= CONFIG_FOLDER and mx >= fb.x and mx < fb.x + fb.w and my >= fb.y and my < fb.y + fb.h then
+        tip = CONFIG_FOLDER
+    end
+
+    -- PauseEmpty 提示行
+    local px = L.pad
+    if W.icon(self, "pause", px, L.pauseY + math.floor((fh - 16) / 2), 16, "textMuted") then px = px + 22 end
+    local pw = L.leftW - L.pad - px
+    local py = L.pauseY
+    for _, ln in ipairs(L.pauseLines) do
+        local fit = U.fit(ln, pw, UIFont.Small)
+        U.text(self, fit, px, py, "textMuted", UIFont.Small)
+        py = py + fh + 2
+    end
+    if overSelf and (L.compact or #L.pauseLines >= 2) and mx >= L.pad and mx < L.leftW - L.pad and my >= L.pauseY and my < py then
+        if L.compact or tm:MeasureStringX(UIFont.Small, L.pauseFull) > pw * 2 then tip = L.pauseFull end
+    end
+
+    -- 新安裝 MOD 的車政策
+    if L.newHeadY then
+        U.text(self, U.fit(T("SyncNewVehiclesHead", nil, nil, nil, nil), L.iw, UIFont.Small), L.pad, L.newHeadY, "textMuted", UIFont.Small)
+    end
+    local polFit = U.fit(L.policyLabelFull, L.policyLabelW, UIFont.Small)
+    U.text(self, polFit, L.pad, L.policyLabelY, "text", UIFont.Small)
+    if overSelf and polFit ~= L.policyLabelFull and mx >= L.pad and mx < L.pad + L.policyLabelW and my >= L.policyLabelY and my < L.policyLabelY + fh then
+        tip = L.policyLabelFull
+    end
+    if not L.hidePolicyNote then
+        local pnFit = U.fit(L.policyNoteFull, L.iw, UIFont.Small)
+        U.text(self, pnFit, L.pad, L.policyNoteY, "textMuted", UIFont.Small)
+        if overSelf and pnFit ~= L.policyNoteFull and mx >= L.pad and mx < L.leftW - L.pad and my >= L.policyNoteY and my < L.policyNoteY + fh then
+            tip = L.policyNoteFull
+        end
+    end
+
+    -- 右卡：檢查結果標題、清單外框、空訊息與底註
+    U.text(self, U.fit(T("SyncCheckResults", nil, nil, nil, nil), R.iw, UIFont.Small), R.x + R.pad, R.headY, "text", UIFont.Small)
+    U.border(self, R.x + R.pad - 4, R.listY, R.iw + 8, R.listH, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
+    if #self.lines.items == 0 then
+        local emptyKey = self.counts.all == 0 and "SyncNothing" or "SyncFilterEmpty"
+        U.text(self, U.fit(T(emptyKey, nil, nil, nil, nil), R.iw - 12, UIFont.Small), R.x + R.pad + 6, R.listY + 8, "textFaint", UIFont.Small)
+    end
+    local footText = T("SyncFooterNote", nil, nil, nil, nil)
+    local footFit = U.fit(footText, R.iw, UIFont.Small)
+    U.text(self, footFit, R.x + R.pad, R.footY, "textMuted", UIFont.Small)
+    if overSelf and footFit ~= footText and mx >= R.x + R.pad and mx < R.x + R.w - R.pad and my >= R.footY and my < R.footY + fh then
+        tip = footText
+    end
+
+    if tip or self.mvscTip then W.tip(self, tip) end
+end
+
+local function syncOpenMetrics()
+    local text = T("SyncOpenInVehicles", nil, nil, nil, nil)
+    local tw = getTextManager():MeasureStringX(UIFont.Small, text)
+    return text, tw, tw + 18
 end
 
 function Sync.drawLine(list, y, item)
     local d = item.item
     local w = W.rowBg(list, y, item, false)
-    local fh = U.fontH()
-    local mid = y + math.floor((list.itemheight - 20) / 2)
+    local fh = U.fontH(UIFont.Small)
+    local h = list.itemheight
+    local mid = y + math.floor((h - 20) / 2)
+    local ty = y + math.floor((h - fh) / 2)
     local token = d.kind == "error" and "errorText" or "textMuted"
-    local label = d.kind == "error" and T("LineError") or (d.kind == "warning" and T("LineWarning") or T("BadgeNew"))
-    local bw = W.badge(list, label, 10, mid, token, d.kind == "new" and "tag" or nil)
-    local text = d.kind == "new" and (d.name .. "  (" .. item.text .. ")") or item.text
-    U.text(list, U.fit(text, w - bw - 30), 20 + bw, y + math.floor((list.itemheight - fh) / 2), "text")
-    return y + list.itemheight
+    local icon = d.kind == "warning" and "warning" or (d.kind == "new" and "tag" or nil)
+    local label = d.kind == "error" and T("LineError", nil, nil, nil, nil)
+        or (d.kind == "warning" and T("LineWarning", nil, nil, nil, nil) or T("BadgeNew", nil, nil, nil, nil))
+    local bw = W.badge(list, label, 10, mid, token, icon)
+    local tx = 18 + bw
+    if d.kind == "new" then
+        local openTxt, openTw, openW = syncOpenMetrics()
+        local openX = w - 10 - openW
+        local mx = list:getMouseX()
+        local overOpen = list.mouseoverselected == item.index and mx >= openX - 4 and mx <= w - 4
+        local openToken = overOpen and "text" or "textMuted"
+        U.text(list, openTxt, openX, ty, openToken, UIFont.Small)
+        local ix = openX + openTw + 4
+        if not W.icon(list, "chevronRight", ix, y + math.floor((h - 12) / 2), 12, openToken) then
+            U.text(list, ">", ix + 2, ty, openToken, UIFont.Small)
+        end
+        local avail = math.max(20, openX - tx - 10)
+        local tm = getTextManager()
+        local nw = tm:MeasureStringX(UIFont.Small, d.name)
+        if nw + 12 + 60 <= avail then
+            U.text(list, d.name, tx, ty, "text", UIFont.Small)
+            U.text(list, U.fit(d.full, avail - nw - 10, UIFont.Small), tx + nw + 10, ty, "textMuted", UIFont.Small)
+        else
+            U.text(list, U.fit(d.name, avail, UIFont.Small), tx, ty, "text", UIFont.Small)
+        end
+    else
+        U.text(list, U.fit(item.text, math.max(20, w - tx - 12), UIFont.Small), tx, ty, "text", UIFont.Small)
+    end
+    U.fill(list, 4, y + h - 1, math.max(0, w - 8), 1, { r = 1, g = 1, b = 1, a = 0.05 }, "rect")
+    return y + h
+end
+
+function Sync.onLineMouseDown(list, x, y)
+    if list:isMouseOverScrollBar() then return false end
+    local row = list:rowAt(x, y)
+    local entry = row > 0 and list.items[row]
+    if not (entry and entry.item and entry.item.kind == "new") then return true end
+    local sb = (list.vscroll and list.vscroll:isVisible()) and 14 or 0
+    local w = list:getWidth() - sb
+    local _, _, openW = syncOpenMetrics()
+    local openX = w - 10 - openW
+    if x >= openX - 4 and x <= w - 4 and list.syncView then
+        list.syncView:openVehicle(entry.item.full)
+    end
+    return true
+end
+
+function Sync.onLineDoubleClick(list, x, y)
+    if list:isMouseOverScrollBar() then return false end
+    local row = list:rowAt(x, y)
+    local entry = row > 0 and list.items[row]
+    if entry and entry.item and entry.item.kind == "new" and list.syncView then
+        list.syncView:openVehicle(entry.item.full)
+    end
+    return true
 end
 
 -- ---------------------------------------------------------------- 變更紀錄
@@ -114,27 +485,85 @@ function Hist:new(x, y, w, h)
     return o
 end
 
+-- 伺服器在快照帶回 S.BACKUP_SLOTS；沒收到時退回 10
+function Hist:backupSlots()
+    local n = C.data and C.data.backupSlots
+    if n and n > 0 then return math.floor(n) end
+    return 10
+end
+
+function Hist:hasBackup(e)
+    return e ~= nil and C.data ~= nil and e.revision ~= C.data.revision and (C.data.revision - e.revision) < self:backupSlots()
+end
+
+-- 有未套用的編輯時不能還原（還原成功會以新快照取代草稿；C.restore 同樣不送）
+function Hist:canRestore(e)
+    return self:hasBackup(e) and not C.hasChanges() and not C.applying
+end
+
 function Hist:createChildren()
-    local FH = U.fontH()
+    local fh = U.fontH(UIFont.Small)
     local ch = W.ctrlH()
-    local top = IN * 2 + FH * 2
-    local listH = math.floor((self.height - top - ch - IN * 3) * 0.45)
-    self.list = W.list(self, IN - 4, top, self.width - IN * 2 + 8, listH, FH + 18, Hist.drawRow)
-    self.detailY = top + listH + IN
+    local topH = fh + 10
+    local bodyY = topH
+    local bodyH = self.height - bodyY
+    local leftW = math.floor((self.width - PAD) * 0.42)
+    local rightX = leftW + PAD
+    local rightW = self.width - rightX
+    local hdrH = W.headerH()
+
+    local listH = bodyH - hdrH - 3
+    local rowH3 = fh * 3 + 22
+    local compactList = listH < rowH3 * 2
+    local rowH = compactList and (fh * 2 + 16) or rowH3
+
+    self.L = {
+        topH = topH, bodyY = bodyY, bodyH = bodyH,
+        leftW = leftW, rightX = rightX, rightW = rightW, hdrH = hdrH,
+        compactList = compactList,
+        rHeadY = bodyY + IN,
+        rSubY = bodyY + IN + math.max(fh, ch) + 6,
+        rTableHdrY = bodyY + IN + math.max(fh, ch) + 6 + fh + 8,
+        rFootY = bodyY + bodyH - IN - fh,
+    }
+    self.L.rListY = self.L.rTableHdrY + hdrH
+    self.L.rListH = math.max((fh + 12) * 2, self.L.rFootY - self.L.rListY - 8)
+    self.L.compactDetail = self.L.rListH < (fh * 2 + 12) * 2
+
+    self.list = W.list(self, 2, bodyY + hdrH + 1, leftW - 4, math.max(rowH, listH), rowH, Hist.drawRow, nil, nil)
+    self.list.histView = self
     self.list.onMouseDown = function(list, x, y)
+        if list:isMouseOverScrollBar() then return false end
         local row = list:rowAt(x, y)
-        if row > 0 then list.selected = row end
+        if row > 0 then
+            list.selected = row
+            if list.histView then list.histView:rebuildDetail() end
+        end
         return true
     end
-    self.restoreBtn = W.button(self, IN, self.height - IN - ch, 280, ch, T("Restore"), self, Hist.onRestore, "secondary", "reload")
+
+    self.restoreBtn = W.button(self, rightX + rightW - IN - 200, self.L.rHeadY, 200, ch,
+        T("Restore", nil, nil, nil, nil), self, Hist.onRestore, "secondary", "reload")
+    self.detailList = W.list(self, rightX + IN, self.L.rListY, rightW - IN * 2, self.L.rListH,
+        fh + 12, Review.drawChangeRow, nil, nil)
     self:refresh()
 end
 
 function Hist:refresh()
     if not C.data then return end
+    local prevRev = self:selectedEntry() and self:selectedEntry().revision or nil
     self.list:clear()
     local h = C.data.history or {}
-    for i = #h, 1, -1 do self.list:addItem(tostring(h[i].revision), h[i]) end
+    local pick = 1
+    for i = #h, 1, -1 do
+        local e = h[i]
+        self.list:addItem(tostring(e.revision), e)
+        if prevRev and e.revision == prevRev then pick = #self.list.items end
+    end
+    self.list.selected = #self.list.items > 0 and pick or 0
+    self._detailData = nil
+    self._detailEntry = nil
+    self:rebuildDetail()
 end
 
 function Hist:selectedEntry()
@@ -142,17 +571,76 @@ function Hist:selectedEntry()
     return row and row.item
 end
 
--- 有未套用的編輯時不能還原（還原成功會以新快照取代草稿；C.restore 同樣不送）
-function Hist:canRestore(e)
-    return e ~= nil and C.data ~= nil and e.revision ~= C.data.revision and C.data.revision - e.revision < 10
-        and not C.hasChanges()
+-- 每筆紀錄的文字只算一次（每幀都要畫；E2E 直接呼叫 MVSC_HistoryView.lines(e)）
+function Hist.lines(e)
+    if not e.mvscLines then
+        local lines = {}
+        if not e.changes then
+            lines[1] = T("HistoryNoDetail", nil, nil, nil, nil)
+        elseif #e.changes == 0 then
+            lines[1] = T("HistoryNoChange", nil, nil, nil, nil)
+        else
+            for _, c in ipairs(e.changes) do lines[#lines + 1] = U.describeChange(c) end
+        end
+        e.mvscLines = lines
+        local n = e.changeCount or 0
+        e.mvscSummary = e.changes and (n > 1 and T("SummaryN", lines[1], tostring(n), nil, nil) or lines[1]) or nil
+    end
+    return e.mvscLines
+end
+
+function Hist:rebuildDetail()
+    local e = self:selectedEntry()
+    self._detailEntry = e
+    self._detailData = C.data
+    local tableW = self.L.rightW - IN * 2
+    local labels = {
+        item = T("ColChangeItemShort", nil, nil, nil, nil),
+        before = T("ColBefore", nil, nil, nil, nil),
+        after = T("ColAfter", nil, nil, nil, nil),
+    }
+    if not e then
+        self.detailCols = Review.layoutCols(tableW, {}, labels, false)
+        Review.fillList(self.detailList, {}, 0, self.detailCols, nil, nil)
+        return
+    end
+    local emptyText = nil
+    local moreCount = 0
+    local changes = e.changes
+    if not changes then
+        emptyText = T("HistoryNoDetail", nil, nil, nil, nil)
+        changes = {}
+    elseif #changes == 0 then
+        emptyText = T("HistoryNoChange", nil, nil, nil, nil)
+    else
+        local total = e.changeCount or #changes
+        if total > #changes then moreCount = total - #changes end
+    end
+    local rows, totalH = Review.buildRows(changes, {
+        compact = self.L.compactDetail, showUndo = false, moreCount = moreCount, emptyText = emptyText,
+    })
+    self.detailCols = Review.layoutCols(tableW, rows, labels, false)
+    Review.fillList(self.detailList, rows, totalH, self.detailCols, nil, nil)
+end
+
+function Hist:syncRestoreBtn(e)
+    local L = self.L
+    local title = e and T("RestoreRevBtn", tostring(e.revision), nil, nil, nil) or T("Restore", nil, nil, nil, nil)
+    local tm = getTextManager()
+    local maxW = math.floor((L.rightW - IN * 2) * 0.52)
+    local bw = math.min(maxW, math.max(120, tm:MeasureStringX(UIFont.Small, title) + 38))
+    self.restoreBtn:setTitle(title)
+    self.restoreBtn:setWidth(bw)
+    self.restoreBtn:setX(L.rightX + L.rightW - IN - bw)
+    self.restoreBtn:setUsable(self:canRestore(e))
 end
 
 function Hist:onRestore()
     local e = self:selectedEntry()
     if not self:canRestore(e) then return end
     -- 對話框不擋面板：開著時又改了東西，按確認要說明為什麼沒還原
-    W.dialog({ title = T("Restore"), message = T("ConfirmRestore", tostring(e.revision)), confirm = T("Restore"),
+    W.dialog({ title = T("Restore", nil, nil, nil, nil), message = T("ConfirmRestore", tostring(e.revision), nil, nil, nil),
+        confirm = T("Restore", nil, nil, nil, nil),
         onConfirm = function()
             if C.hasChanges() then
                 if MVSC_Panel.instance then MVSC_Panel.instance:say(T("RestoreNeedsClean", nil, nil, nil, nil), 8000, true) end
@@ -163,89 +651,130 @@ function Hist:onRestore()
 end
 
 function Hist:prerender()
-    W.card(self, 0, 0, self.width, self.height)
-    self.restoreBtn:setUsable(self:canRestore(self:selectedEntry()))
+    local L = self.L
+    W.card(self, 0, L.bodyY, L.leftW, L.bodyH)
+    W.card(self, L.rightX, L.bodyY, L.rightW, L.bodyH)
+    local e = self:selectedEntry()
+    if e ~= self._detailEntry or C.data ~= self._detailData then
+        self:rebuildDetail()
+    end
+    self:syncRestoreBtn(e)
 end
 
 function Hist:render()
-    local FH = U.fontH()
-    U.text(self, T("HistoryHint"), IN, IN, "textMuted")
-    local x = IN + 18
-    local hy = IN * 2 + FH
-    U.text(self, T("ColRevision"), x, hy, "textFaint")
-    U.text(self, T("ColWhen"), x + 170, hy, "textFaint")
-    U.text(self, T("ColFrom"), x + 340, hy, "textFaint")
-    U.text(self, T("ColWho"), x + 510, hy, "textFaint")
-    U.text(self, T("ColSummary"), x + 690, hy, "textFaint")
-    self:drawDetail()
-    if C.hasChanges() then
-        local b = self.restoreBtn
-        local tx = b:getX() + b:getWidth() + IN
-        U.text(self, U.fit(T("RestoreNeedsClean", nil, nil, nil, nil), self.width - tx - IN, nil), tx,
-            b:getY() + math.floor((b:getHeight() - FH) / 2), "textMuted", nil)
-    end
-end
+    if not C.data then return end
+    local L = self.L
+    local fh = U.fontH(UIFont.Small)
+    local tm = getTextManager()
+    local mx, my = self:getMouseX(), self:getMouseY()
+    local overSelf = self:isMouseOver()
+    local tip = nil
 
--- 每筆紀錄的文字只算一次（每幀都要畫）
-function Hist.lines(e)
-    if not e.mvscLines then
-        local lines = {}
-        if not e.changes then
-            lines[1] = T("HistoryNoDetail")
-        elseif #e.changes == 0 then
-            lines[1] = T("HistoryNoChange")
-        else
-            for _, c in ipairs(e.changes) do lines[#lines + 1] = U.describeChange(c) end
-        end
-        e.mvscLines = lines
-        local n = e.changeCount or 0
-        e.mvscSummary = e.changes and (n > 1 and T("SummaryN", lines[1], tostring(n)) or lines[1]) or nil
-    end
-    return e.mvscLines
-end
+    -- 頂部一行：目前使用修訂＋備份上限與說明
+    local curText = T("HistoryCurrentRev", tostring(C.data.revision), nil, nil, nil)
+    local curW = tm:MeasureStringX(UIFont.Small, curText)
+    U.text(self, curText, 2, 2, "text", UIFont.Small)
+    local noteText = T("HistoryTopNote", tostring(self:backupSlots()), nil, nil, nil)
+    local noteX = curW + 14
+    local noteFit = U.fit(noteText, math.max(40, self.width - noteX - 4), UIFont.Small)
+    U.text(self, noteFit, noteX, 2, "textMuted", UIFont.Small)
+    if overSelf and noteFit ~= noteText and my >= 0 and my < L.topH and mx >= noteX then tip = noteText end
 
--- 選取的修訂改了什麼：逐項列出（伺服器記錄前 40 項，超過的只顯示總數）
-function Hist:drawDetail()
+    -- 左卡標頭
+    W.header(self, 1, L.bodyY + 1, L.leftW - 2, {
+        { text = T("HistoryListTitle", nil, nil, nil, nil), x = 10, w = L.leftW - 20, align = "left" },
+    })
+
+    -- 右卡標題、說明行、共用變更表表頭與底註
     local e = self:selectedEntry()
-    if not e then return end
-    local FH = U.fontH()
-    local x, y, w = IN, self.detailY, self.width - IN * 2
-    local bottom = self.restoreBtn:getY() - IN
-    W.card(self, x, y, w, bottom - y)
-    U.text(self, T("HistoryDetail", tostring(e.revision)), x + IN, y + 8, "text")
-    y = y + FH + 16
-    local lines = Hist.lines(e)
-    -- 兩欄排列；放不下（或伺服器只記了前 40 項）時最後一格改寫「還有 N 項」
-    local total = e.changeCount or #lines
-    local perCol = math.max(1, math.floor((bottom - y - 8) / (FH + 4)))
-    local col = math.floor((w - IN * 3) / 2)
-    local shown = #lines
-    if total > shown or shown > perCol * 2 then shown = math.min(shown, perCol * 2 - 1) end
-    local function at(i) return x + IN + math.floor((i - 1) / perCol) * (col + IN), y + ((i - 1) % perCol) * (FH + 4) end
-    for i = 1, shown do
-        local lx, ly = at(i)
-        U.text(self, U.fit(lines[i], col), lx, ly, e.changes and "text" or "textMuted")
+    local rx = L.rightX + IN
+    local riw = L.rightW - IN * 2
+    if e then
+        local titleText
+        if e.changes then
+            titleText = T("HistoryDetailCount", tostring(e.revision), tostring(e.changeCount or #e.changes), nil, nil)
+        else
+            titleText = T("HistoryDetail", tostring(e.revision), nil, nil, nil)
+        end
+        local titleMaxW = math.max(40, self.restoreBtn:getX() - rx - 10)
+        local titleFit = U.fit(titleText, titleMaxW, UIFont.Small)
+        U.text(self, titleFit, rx, L.rHeadY + math.floor((W.ctrlH() - fh) / 2), "text", UIFont.Small)
+        if overSelf and titleFit ~= titleText and mx >= rx and mx < self.restoreBtn:getX() and my >= L.rHeadY and my < L.rHeadY + W.ctrlH() then
+            tip = titleText
+        end
     end
-    if total > shown then
-        local lx, ly = at(shown + 1)
-        U.text(self, T("HistoryMore", tostring(total - shown)), lx, ly, "textMuted")
+
+    local subText = T("HistoryDetailNote", nil, nil, nil, nil)
+    local subFit = U.fit(subText, riw, UIFont.Small)
+    U.text(self, subFit, rx, L.rSubY, "textMuted", UIFont.Small)
+    if overSelf and subFit ~= subText and mx >= rx and mx < rx + riw and my >= L.rSubY and my < L.rSubY + fh then
+        tip = subText
     end
+
+    if self.detailCols then
+        Review.drawHeader(self, rx, L.rTableHdrY, riw, self.detailCols)
+        U.border(self, rx, L.rTableHdrY, riw, L.hdrH + self.detailList.height, { r = 1, g = 1, b = 1, a = 0.10 }, "rect")
+    end
+
+    local footText, footToken = T("RestoreNeedsClean", nil, nil, nil, nil), "textMuted"
+    if C.hasChanges() then
+        footToken = "text"
+    elseif e and e.revision ~= C.data.revision and not self:hasBackup(e) then
+        footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil)
+    end
+    local fx = rx
+    if W.icon(self, "warning", fx, L.rFootY + math.floor((fh - 16) / 2), 16, footToken) then fx = fx + 22 end
+    local footFit = U.fit(footText, math.max(20, L.rightX + L.rightW - IN - fx), UIFont.Small)
+    U.text(self, footFit, fx, L.rFootY, footToken, UIFont.Small)
+    if overSelf and footFit ~= footText and mx >= rx and mx < rx + riw and my >= L.rFootY and my < L.rFootY + fh then
+        tip = footText
+    end
+
+    if tip or self.mvscTip then W.tip(self, tip) end
 end
 
 function Hist.drawRow(list, y, item)
     local e = item.item
-    local w = W.rowBg(list, y, item, list.selected == item.index)
-    local fh = U.fontH()
-    local mid = y + math.floor((list.itemheight - fh) / 2)
-    local x = 18
-    U.text(list, "#" .. tostring(e.revision), x, mid, "text")
-    if C.data and e.revision == C.data.revision then W.badge(list, T("Current"), x + 60, mid - 2, "textMuted") end
-    U.text(list, U.ago(e.at), x + 170, mid, "textMuted")
-    U.text(list, U.sourceLabel(e.source), x + 340, mid, "text")
-    if e.user and e.user ~= "" then U.text(list, U.fit(e.user, 160), x + 510, mid, "textMuted") end
-    Hist.lines(e)
-    if e.mvscSummary then U.text(list, U.fit(e.mvscSummary, w - x - 700), x + 690, mid, e.changes[1] and "text" or "textMuted") end
-    return y + list.itemheight
+    local hist = list.histView
+    local h = list.itemheight
+    local w = W.rowBg(list, y, item, list.selected == item.index, h)
+    local fh = U.fontH(UIFont.Small)
+    local tm = getTextManager()
+    local compact = hist and hist.L and hist.L.compactList
+    local padY = compact and 6 or 7
+    local x = 12
+
+    -- 第 1 行：修訂 #N ＋ 右上 badge（「目前使用」／「可還原」）
+    local badgeText = nil
+    if C.data and e.revision == C.data.revision then
+        badgeText = T("HistoryBadgeCurrent", nil, nil, nil, nil)
+    elseif hist and hist:hasBackup(e) then
+        badgeText = T("HistoryBadgeRestorable", nil, nil, nil, nil)
+    end
+    local rightLimit = w - 10
+    if badgeText then
+        local bw = tm:MeasureStringX(UIFont.Small, badgeText) + 16
+        local bx = w - 10 - bw
+        W.badge(list, badgeText, bx, y + padY + math.floor((fh - 20) / 2), "textMuted", nil)
+        rightLimit = bx - 8
+    end
+    local revText = T("RevisionNum", tostring(e.revision), nil, nil, nil)
+    U.text(list, U.fit(revText, math.max(20, rightLimit - x), UIFont.Small), x, y + padY, "text", UIFont.Small)
+
+    -- 第 2 行：來源｜操作者｜時間
+    local who = (e.user and e.user ~= "") and e.user or "-"
+    local meta = T("HistoryMetaLine", U.sourceLabel(e.source), who, U.ago(e.at), nil)
+    U.text(list, U.fit(meta, math.max(20, w - x - 12), UIFont.Small), x, y + padY + fh + 3, "textMuted", UIFont.Small)
+
+    -- 第 3 行（非 compact）：摘要
+    if not compact then
+        local lines = Hist.lines(e)
+        local summary = e.mvscSummary or lines[1] or ""
+        local tok = (e.changes and e.changes[1]) and "text" or "textMuted"
+        U.text(list, U.fit(summary, math.max(20, w - x - 12), UIFont.Small), x, y + padY + (fh + 3) * 2, tok, UIFont.Small)
+    end
+    U.fill(list, 6, y + h - 1, math.max(0, w - 12), 1, { r = 1, g = 1, b = 1, a = 0.06 }, "rect")
+    return y + h
 end
 
 -- ---------------------------------------------------------------- 主視窗
@@ -255,25 +784,25 @@ local P = MVSC_Panel
 function P:new()
     local sw, sh = getCore():getScreenWidth(), getCore():getScreenHeight()
     -- 依字級等比放大：自動字級在 1440p 以上會變大（Core.java:2840-2863），固定尺寸會把按鈕與說明截斷
-    local k = math.max(1, U.fontH() / 16)
+    local k = math.max(1, U.fontH(UIFont.Small) / 16)
     local w = math.min(sw - 40, math.floor(1280 * k))
     local h = math.min(sh - 40, math.floor(780 * k))
-    local o = MVSC_Window.new(self, math.floor((sw - w) / 2), math.floor((sh - h) / 2), w, h, T("Title"))
-    o.badge = T("AdminBadge")
+    local o = MVSC_Window.new(self, math.floor((sw - w) / 2), math.floor((sh - h) / 2), w, h, T("Title", nil, nil, nil, nil))
+    o.badge = T("AdminBadge", nil, nil, nil, nil)
     return o
 end
 
 function P:createChildren()
     MVSC_Window.createChildren(self)
-    local FH = U.fontH()
+    local fh = U.fontH(UIFont.Small)
     local ch = W.ctrlH()
-    local tabsH = FH + 22
+    local tabsH = fh + 22
     self.tabs = W.tabs(self, 16, self.headerH, self.width - 32, tabsH, {
-        { title = T("TabVehicles"), icon = "steeringwheel" },
-        { title = T("TabZones"), icon = "layers" },
-        { title = T("TabRespawn"), icon = "carSedan" },
-        { title = T("TabSync"), icon = "document" },
-        { title = T("TabHistory"), icon = "clipboardCheck" },
+        { title = T("TabVehicles", nil, nil, nil, nil), icon = "steeringwheel" },
+        { title = T("TabZones", nil, nil, nil, nil), icon = "layers" },
+        { title = T("TabRespawn", nil, nil, nil, nil), icon = "carSedan" },
+        { title = T("TabSync", nil, nil, nil, nil), icon = "document" },
+        { title = T("TabHistory", nil, nil, nil, nil), icon = "clipboardCheck" },
     }, self, P.onTab)
     self.barH = ch + 24
     local vy = self.headerH + tabsH + PAD
@@ -284,6 +813,8 @@ function P:createChildren()
     self.syncView = MVSC_SyncView:new(16, vy, vw, vh)
     self.historyView = MVSC_HistoryView:new(16, vy, vw, vh)
     self.zoneTab.panel = self
+    self.syncView.panel = self
+    self.historyView.panel = self
     self.views = { self.vehicleTab, self.zoneTab, self.respawnTab, self.syncView, self.historyView }
     for i, v in ipairs(self.views) do
         v:initialise()
@@ -292,15 +823,45 @@ function P:createChildren()
     end
 
     local by = self.height - self.barH + math.floor((self.barH - ch) / 2)
-    local bw = 170
-    self.applyBtn = W.button(self, self.width - 16 - bw, by, bw, ch, T("Apply"), self, P.onApply, "primary")
-    self.discardBtn = W.button(self, self.width - 16 - bw * 2 - PAD, by, bw, ch, T("Discard"), self, P.onDiscard, "secondary")
-    self.changesBtn = W.button(self, math.floor(self.width / 2) - 130, by, 260, ch, "", self, P.onChanges, "secondary", "document")
+    self.applyBtn = W.button(self, self.width - 16 - 200, by, 200, ch, T("ReviewApply", nil, nil, nil, nil), self, P.onChanges, "primary", nil)
+    self.discardBtn = W.button(self, self.width - 16 - 340 - PAD, by, 140, ch, T("Discard", nil, nil, nil, nil), self, P.onDiscard, "secondary", nil)
+    self:layoutBar(0)
 
     self.listener = function(event, args) self:onEvent(event, args) end
     C.on(self.listener)
-    if C.data then self:onEvent("loaded") end
+    if C.data then self:onEvent("loaded", nil) end
     C.request()
+end
+
+function P:updateSyncBadge()
+    local st = C.data and C.data.status or nil
+    local n = st and (#(st.errors or {}) + #(st.warnings or {}) + #(st.newVehicles or {})) or 0
+    if self.tabs and self.tabs.items and self.tabs.items[4] then
+        self.tabs.items[4].badge = n
+    end
+end
+
+function P:layoutBar(n)
+    local tm = getTextManager()
+    local applyTitle = n > 0 and T("ReviewApplyCount", tostring(n), nil, nil, nil) or T("ReviewApply", nil, nil, nil, nil)
+    local discardTitle = T("Discard", nil, nil, nil, nil)
+    local aw = math.max(130, tm:MeasureStringX(UIFont.Small, applyTitle) + 32)
+    local dw = math.max(100, tm:MeasureStringX(UIFont.Small, discardTitle) + 28)
+    local maxRight = math.max(240, math.floor((self.width - 32) * 0.62))
+    if aw + dw + PAD > maxRight then
+        local ratio = (maxRight - PAD) / (aw + dw)
+        aw = math.max(100, math.floor(aw * ratio))
+        dw = math.max(80, maxRight - PAD - aw)
+    end
+    local ax = self.width - 16 - aw
+    local dx = ax - PAD - dw
+    self.applyBtn:setTitle(applyTitle)
+    self.applyBtn:setX(ax)
+    self.applyBtn:setWidth(aw)
+    self.discardBtn:setTitle(discardTitle)
+    self.discardBtn:setX(dx)
+    self.discardBtn:setWidth(dw)
+    self._barN = n
 end
 
 function P:onTab(index)
@@ -324,6 +885,19 @@ function P:say(text, ms, bad)
     self.flash, self.flashUntil, self.flashBad = text, getTimestampMs() + ms, bad == true
 end
 
+function P:openReview()
+    if not C.data or #C.changes() == 0 then return end
+    if self.review then
+        self.review:refresh()
+        return
+    end
+    local r = MVSC_Review:new(self)
+    self.review = r
+    r:initialise()
+    r:addToUIManager()
+    r:setAlwaysOnTop(true)
+end
+
 -- 生成到身邊失敗的原因（N.handlers.spawn、R.spawnNear）→ 翻譯鍵；其餘（unknown、rejected）用 SpawnFailed
 local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling", denied = "SpawnDenied" }
 
@@ -334,31 +908,56 @@ function P:onEvent(event, args)
         self.respawnTab:refresh()
         self.syncView:refresh()
         self.historyView:refresh()
+        self:updateSyncBadge()
+        if self.review then self.review:refresh() end
+        if self.pendingReview then
+            self.pendingReview = nil
+            if #C.changes() > 0 then
+                self:openReview()
+            else
+                self:say(T("ReviewNoChangesLeft", nil, nil, nil, nil), 6000, false)
+            end
+        end
     elseif event == "draft" then
         self.vehicleTab:onDraft()
         self.zoneTab:onDraft()
+        if self.review then self.review:refresh() end
     elseif event == "status" then
         self.syncView:refresh()
+        self:updateSyncBadge()
+    elseif event == "stale" then
+        if self.review then self.review:refresh() end
     elseif event == "applyResult" then
         if args.stale then
-            W.dialog({ title = T("StaleTitle"), message = T("StaleConfirm", tostring(args.revision)), confirm = T("Overwrite"),
-                danger = true, onConfirm = function() C.apply(true) end })
+            if self.review then
+                self.review:onStaleRejected()
+            elseif C.data and C.latest and C.data.revision ~= C.latest then
+                self.pendingReview = true
+                C.request()
+            else
+                self:openReview()
+            end
         elseif not args.ok then
-            W.dialog({ title = T("ApplyFailed"), message = "", lines = args.errors or {}, cancel = false })
+            if self.review then self.review:onCancel() end
+            W.dialog({ title = T("ApplyFailed", nil, nil, nil, nil), message = "", lines = args.errors or {}, cancel = false })
         else
-            self:say(T("Applied", tostring(args.revision)), 6000)
+            if self.review then self.review:onCancel() end
+            self:say(T("Applied", tostring(args.revision), nil, nil, nil), 6000, false)
         end
     elseif event == "denied" then
-        self:say(T("Denied"), 8000, true)
+        self.pendingReview = nil
+        self:say(T("Denied", nil, nil, nil, nil), 8000, true)
     elseif event == "spawnResult" then
         local v = args.ok and C.data and C.data.catalog[args.full]
-        if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full)), 8000)
-        else self:say(T(SPAWN_TEXT[args.reason] or "SpawnFailed", tostring(args.radius)), 8000, true) end
+        if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full), nil, nil, nil), 8000, false)
+        else self:say(T(SPAWN_TEXT[args.reason] or "SpawnFailed", tostring(args.radius), nil, nil, nil), 8000, true) end
     end
 end
 
-function P:onApply()
-    if C.hasChanges() then C.apply(false) end
+-- 維持「直接送出」語意（E2E 直接呼叫 panel:onApply()，確認框送 panel:onApply(shownRev)）
+function P:onApply(...)
+    local seen = ...
+    if C.hasChanges() then C.apply(seen) end
 end
 
 -- 放棄會丟掉所有未套用的編輯且無法復原，先確認（WCAG 3.3.4）；沒有編輯、只是落後時直接重新載入
@@ -369,65 +968,79 @@ function P:onDiscard()
         if C.stale then C.discard() end
         return
     end
-    W.dialog({ title = T("Discard"), message = T("ConfirmDiscard", tostring(n)), confirm = T("Discard"), danger = true,
+    W.dialog({ title = T("Discard", nil, nil, nil, nil), message = T("ConfirmDiscard", tostring(n), nil, nil, nil),
+        confirm = T("Discard", nil, nil, nil, nil), danger = true,
         onConfirm = function()
+            if panel.review then panel.review:onCancel() end
             C.discard()
             panel.vehicleTab:rebuildZones()
             panel.zoneTab:rebuildTable()
         end })
 end
 
+-- 主按鈕：沒有過期直接開確認框；草稿過期時先重新載入快照（保留編輯），快照到後再開確認框
 function P:onChanges()
-    local list = C.changes()
-    if #list == 0 then return end
-    local lines = {}
-    for i, e in ipairs(list) do
-        if i > 11 and #list > 12 then
-            lines[#lines + 1] = T("HistoryMore", tostring(#list - 11))
-            break
-        end
-        lines[#lines + 1] = U.describeChange(e)
+    if not C.data or #C.changes() == 0 then return end
+    if self.review then
+        self.review:refresh()
+        return
     end
-    W.dialog({ title = T("PendingTitle", tostring(#list)), message = T("PendingHint"), lines = lines, cancel = false })
+    if C.stale ~= nil then
+        self.pendingReview = true
+        C.request()
+        return
+    end
+    self:openReview()
 end
 
 function P:prerender()
     MVSC_Window.prerender(self)
+    self:updateSyncBadge()
     local n = #C.changes()
-    self.changesBtn:setTitle(T("PendingButton", tostring(n)))
-    self.changesBtn:setUsable(n > 0)
-    self.applyBtn:setUsable(n > 0 and C.data ~= nil)
-    self.discardBtn:setUsable(n > 0 or C.stale ~= nil)
+    if self._barN ~= n then self:layoutBar(n) end
+    self.applyBtn:setUsable(n > 0 and C.data ~= nil and not C.applying and not self.pendingReview)
+    self.discardBtn:setUsable((n > 0 or C.stale ~= nil) and not C.applying)
     -- 底部狀態列：分隔線＋狀態圖示＋文字
     local by = self.height - self.barH
     U.fill(self, 1, by, self.width - 2, 1, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
-    local FH = U.fontH()
-    local y = by + math.floor((self.barH - FH) / 2)
+    local fh = U.fontH(UIFont.Small)
+    local y = by + math.floor((self.barH - fh) / 2)
     local text, token, icon
     if self.flash and getTimestampMs() < self.flashUntil then
         text, token, icon = self.flash, self.flashBad and "errorText" or "text", self.flashBad and "close" or "clipboardCheck"
-    elseif C.loading or not C.data then text, token, icon = T("Loading"), "textMuted", "reload"
-    elseif C.stale then text, token, icon = T("StaleNotice", tostring(C.stale)), "text", "reload"
+    elseif C.loading or not C.data then text, token, icon = T("Loading", nil, nil, nil, nil), "textMuted", "reload"
+    elseif C.stale then text, token, icon = T("StaleNotice", tostring(C.stale), nil, nil, nil), "text", "reload"
     else
         local st = C.data.status or {}
         local bad = st.ok == false
         local src, at = st.source, st.checkedAt -- 被拒時描述那次失敗的檢查
         if not bad then src, at = C.revisionOrigin() end
-        text = T(bad and "BarFileError" or "BarSynced", tostring(C.data.revision), U.sourceLabel(src), U.ago(at))
+        text = T(bad and "BarFileError" or "BarSynced", tostring(C.data.revision), U.sourceLabel(src), U.ago(at), nil)
         token, icon = bad and "errorText" or "textMuted", bad and "close" or "clipboardCheck"
     end
     local x = 18
     if W.icon(self, icon, x, by + math.floor((self.barH - 16) / 2), 16, token) then x = x + 24 end
-    U.text(self, U.fit(text, self.changesBtn:getX() - x - 16), x, y, token)
+    local rightEdge = self.discardBtn:getX()
+    if n == 0 and C.data and not C.loading and not C.stale then
+        local noChg = T("NoPendingChanges", nil, nil, nil, nil)
+        local ncw = getTextManager():MeasureStringX(UIFont.Small, noChg)
+        if rightEdge - x - ncw - 32 >= 180 then
+            rightEdge = rightEdge - ncw - 14
+            U.text(self, noChg, rightEdge, y, "textMuted", UIFont.Small)
+        end
+    end
+    U.text(self, U.fit(text, math.max(20, rightEdge - x - 16), UIFont.Small), x, y, token, UIFont.Small)
 end
 
 function P:render()
     if not C.data then
-        U.text(self, T("Loading"), math.floor(self.width / 2) - 60, math.floor(self.height / 2), "textMuted", UIFont.Medium)
+        U.text(self, T("Loading", nil, nil, nil, nil), math.floor(self.width / 2) - 60, math.floor(self.height / 2), "textMuted", UIFont.Medium)
     end
 end
 
 function P:close()
+    self.pendingReview = nil
+    if self.review then self.review:onCancel() end
     C.off(self.listener)
     self:removeFromUIManager()
     if MVSC_Panel.instance == self then MVSC_Panel.instance = nil end

@@ -73,10 +73,12 @@ function U.num(v)
     return s
 end
 
--- 一項設定變更（M.changes 的元素）寫成一句話；變更紀錄與「未套用變更」共用
+-- 一項設定變更（M.changes 的元素）的值格式化與呈現；確認框、變更紀錄與單句摘要共用
 local PARAM_LABEL = { spawnRate = "ParamSpawnRate", chanceToSpawnBurnt = "ParamBurnt", chanceToSpawnSpecial = "ParamSpecial",
     baseVehicleQuality = "ParamQuality", chanceToSpawnNormal = "ParamNormal", chanceToPartDamage = "ParamPartDamage",
     chanceToSpawnKey = "ParamKey" }
+
+U.CHANGE_GROUPS = { "source", "vehicle", "zone", "respawn", "policy" }
 
 local function carName(s)
     local v = M.Client.data and M.Client.data.catalog[s]
@@ -85,39 +87,89 @@ end
 
 local function mult(v) return "x" .. U.num(v) end
 
+-- 單一值格式化：withUnit 為 true 時補車門檻／安全屋距離附單位（表格儲存格用）；false 留純數字給單句翻譯模板接單位
+local function formatChangeValue(e, v, withUnit)
+    local T = U.T
+    if e.k == "policy" then
+        return v == "disable" and T("NewDisable", nil, nil, nil, nil) or T("NewKeep", nil, nil, nil, nil)
+    elseif e.k == "respawn" and e.p == "enabled" then
+        return T(v == true and "RespawnOn" or "RespawnOff", nil, nil, nil, nil)
+    elseif e.k == "respawn" and e.p == "density" then
+        return U.num(v) .. "%"
+    elseif e.k == "respawn" then
+        if withUnit then
+            return T(e.p == "safehouseMargin" and "TilesValue" or "HoursValue", U.num(v), nil, nil, nil)
+        end
+        return U.num(v)
+    elseif e.k == "source" then
+        return mult(v)
+    elseif e.k == "vehicle" and e.p == "enabled" then
+        if v == nil then return T("ValueDefault", nil, nil, nil, nil) end
+        return T(v == false and "MarkDisabled" or "RespawnOn", nil, nil, nil, nil)
+    elseif e.k == "vehicle" then
+        return mult(v)
+    elseif e.k == "param" then
+        if v == nil then return T("ValueDefault", nil, nil, nil, nil) end
+        local scale = e.p == "baseVehicleQuality" and 100 or 1
+        return U.num(v * scale) .. "%"
+    elseif e.k == "weight" then
+        if v == nil then return T("ValueDefault", nil, nil, nil, nil) end
+        return v == 0 and T("ValueRemoved", nil, nil, nil, nil) or U.num(v)
+    end
+    if v == nil then return T("ValueDefault", nil, nil, nil, nil) end
+    return v < 0 and T("SkinRandom", nil, nil, nil, nil) or T("SkinIndex", tostring(v + 1), nil, nil, nil)
+end
+
+-- 變更表格的儲存格資料：回 { group, title, sub, a, b }；group 為 U.CHANGE_GROUPS 之一
+function U.changeCells(e)
+    local T = U.T
+    local a, b = formatChangeValue(e, e.a, true), formatChangeValue(e, e.b, true)
+    if e.k == "policy" then
+        return { group = "policy", title = T("NewPolicy", nil, nil, nil, nil), sub = nil, a = a, b = b }
+    elseif e.k == "respawn" then
+        local titleKey = e.p == "enabled" and "RespawnTitle"
+            or (e.p == "density" and "RespawnDensity"
+            or (e.p == "safehouseMargin" and "RespawnMargin" or "RespawnHours"))
+        return { group = "respawn", title = T(titleKey, nil, nil, nil, nil), sub = nil, a = a, b = b }
+    elseif e.k == "source" then
+        return { group = "source", title = U.packName(e.s), sub = nil, a = a, b = b }
+    elseif e.k == "vehicle" then
+        return { group = "vehicle", title = carName(e.s), sub = e.s, a = a, b = b }
+    elseif e.k == "param" then
+        local title = T("RespawnRow", U.zoneLabel(e.z), T(PARAM_LABEL[e.p] or e.p, nil, nil, nil, nil), nil, nil)
+        return { group = "zone", title = title, sub = nil, a = a, b = b }
+    end
+    -- weight／skin：歸在區域組，顯示區域名＋車名，副標放腳本名
+    local title = T("RespawnRow", U.zoneLabel(e.z), carName(e.s), nil, nil)
+    return { group = "zone", title = title, sub = e.s, a = a, b = b }
+end
+
 function U.describeChange(e)
     local T = U.T
     if e.k == "policy" then
-        local name = function(v) return v == "disable" and T("NewDisable") or T("NewKeep") end
-        return T("ChangePolicy", name(e.a), name(e.b))
+        return T("ChangePolicy", formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false), nil, nil)
     elseif e.k == "respawn" and e.p == "enabled" then
-        return T(e.b == true and "ChangeRespawnOn" or "ChangeRespawnOff")
+        return T(e.b == true and "ChangeRespawnOn" or "ChangeRespawnOff", nil, nil, nil, nil)
     elseif e.k == "respawn" and e.p == "density" then
-        return T("ChangeRespawnDensity", U.num(e.a) .. "%", U.num(e.b) .. "%") -- 翻譯不放裸 %
+        return T("ChangeRespawnDensity", formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false), nil, nil) -- 翻譯不放裸 %
     elseif e.k == "respawn" then
-        return T(e.p == "safehouseMargin" and "ChangeRespawnMargin" or "ChangeRespawnHours", U.num(e.a), U.num(e.b))
+        return T(e.p == "safehouseMargin" and "ChangeRespawnMargin" or "ChangeRespawnHours",
+            formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false), nil, nil)
     elseif e.k == "source" then
-        return T("ChangeSource", U.packName(e.s), mult(e.a), mult(e.b))
+        return T("ChangeSource", U.packName(e.s), formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false), nil)
     elseif e.k == "vehicle" and e.p == "enabled" then
-        return T(e.b == false and "ChangeDisabled" or "ChangeEnabled", carName(e.s))
+        return T(e.b == false and "ChangeDisabled" or "ChangeEnabled", carName(e.s), nil, nil, nil)
     elseif e.k == "vehicle" then
-        return T("ChangeVehicleMult", carName(e.s), mult(e.a), mult(e.b))
+        return T("ChangeVehicleMult", carName(e.s), formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false), nil)
     elseif e.k == "param" then
-        local scale = e.p == "baseVehicleQuality" and 100 or 1
-        local val = function(v) return v == nil and T("ValueDefault") or (U.num(v * scale) .. "%") end
-        return T("ChangeParam", U.zoneLabel(e.z), T(PARAM_LABEL[e.p] or e.p), val(e.a), val(e.b))
+        return T("ChangeParam", U.zoneLabel(e.z), T(PARAM_LABEL[e.p] or e.p, nil, nil, nil, nil),
+            formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false))
     elseif e.k == "weight" then
-        local val = function(v)
-            if v == nil then return T("ValueDefault") end
-            return v == 0 and T("ValueRemoved") or U.num(v)
-        end
-        return T("ChangeWeight", U.zoneLabel(e.z), carName(e.s), val(e.a), val(e.b))
+        return T("ChangeWeight", U.zoneLabel(e.z), carName(e.s),
+            formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false))
     end
-    local val = function(v)
-        if v == nil then return T("ValueDefault") end
-        return v < 0 and T("SkinRandom") or T("SkinIndex", tostring(v + 1))
-    end
-    return T("ChangeSkin", U.zoneLabel(e.z), carName(e.s), val(e.a), val(e.b))
+    return T("ChangeSkin", U.zoneLabel(e.z), carName(e.s),
+        formatChangeValue(e, e.a, false), formatChangeValue(e, e.b, false))
 end
 
 -- 來源（MOD）顯示名：原版一律叫「原版」，其他用 MOD 名；目錄換新時重建快取

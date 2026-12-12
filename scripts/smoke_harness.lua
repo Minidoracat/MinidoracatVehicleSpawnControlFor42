@@ -335,8 +335,8 @@ check(Cl.loading == nil, "重新載入被拒就結束載入，不卡在「載入
 local revBefore = readJson(DIR .. "status.json").revision
 Cl.data = { revision = revBefore }
 Cl.draft = { zones = { parkingstall = { spawnRate = 99 } } }
-Cl.apply(true)
-check(readJson(DIR .. "status.json").revision == revBefore and VehicleZoneDistribution.parkingstall.spawnRate == nil, "非管理員強制套用也被伺服器拒絕")
+Cl.apply(revBefore)
+check(readJson(DIR .. "status.json").revision == revBefore and VehicleZoneDistribution.parkingstall.spawnRate == nil, "非管理員送套用也被伺服器拒絕")
 Cl.data, Cl.draft = nil, nil
 
 print("情境十一：管理員分批收到完整快照")
@@ -350,6 +350,7 @@ for _ in pairs(Cl.data.base.zones) do zoneCount = zoneCount + 1 end
 check(zoneMsgs == 2 and zoneCount == 4 and Cl.data.base.aliasOf.business2 == "business", "區域分批送達並組回別名（" .. zoneMsgs .. " 批）")
 check(Cl.data.catalog["MilPack.M35"].display == "MilPack.M35" and Cl.data.catalog["Base.CarNormal"].display == "Chevalier Nyala", "客戶端用自己的語言翻譯車名，缺翻譯退回 script 名")
 check(Cl.data.revision == S.state.revision and #Cl.changes() == 0, "草稿等於伺服器設定")
+check(Cl.data.loadedAt == getTimestampMs(), "快照記下載入時間 loadedAt")
 
 print("情境十二：面板編輯後套用，伺服器寫檔並記錄是誰改的")
 Cl.setWeight("parkingstall", "Base.CarNormal", 55)
@@ -360,12 +361,58 @@ local eff = Cl.effective()
 check(eff.parkingstall.vehicles["MilPack.M35"] == nil and eff.parkingstall.vehicles["Base.CarNormal"].spawnChance == 55, "客戶端即時算出套用後結果")
 Cl.setWeight("parkingstall", "Base.SmallCar", 15)
 check(#Cl.changes() == 3, "改回原始權重不算變更")
+-- 逐項撤銷（M.revert／C.revert）：三項逐一撤銷，變更數 3→2→1→0，其他項不變
+do
+    local revList = Cl.changes()
+    local byKind = {}
+    for _, e in ipairs(revList) do byKind[e.k] = e end
+    check(Cl.revert(byKind.weight) and #Cl.changes() == 2 and Cl.weightOf("parkingstall", "Base.CarNormal") == 20
+        and Cl.paramOf("parkingstall", "spawnRate") == 40 and not Cl.isEnabled("MilPack.M35"),
+        "逐項撤銷第 1 項（weight）：變更數降為 2，其餘兩項不變")
+    check(Cl.revert(byKind.param) and #Cl.changes() == 1 and Cl.paramOf("parkingstall", "spawnRate") == M.PARAM_DEFAULTS.spawnRate
+        and not Cl.isEnabled("MilPack.M35"),
+        "逐項撤銷第 2 項（param）：變更數降為 1，最後一項不變")
+    check(Cl.revert(byKind.vehicle) and #Cl.changes() == 0 and Cl.isEnabled("MilPack.M35")
+        and Cl.draft.zones.parkingstall == nil and Cl.draft.vehicles["MilPack.M35"] == nil,
+        "逐項撤銷第 3 項（vehicle.enabled）：變更數歸 0，空子表一併移除")
+    -- 其餘種類與直接寫 raw（vehicle.enabled = true 不能因 newVehicles 改成 keep 而變成 nil）
+    local rRaw = { schema = 1, newVehicles = "disable", sources = { MilPack = { multiplier = 2 } },
+        vehicles = { ["MilPack.Scout"] = { enabled = true, multiplier = 1.5 } },
+        zones = { parkingstall = { skins = { ["Base.CarNormal"] = 2 } } },
+        respawn = { enabled = true, unseenHours = 72 } }
+    local rDraft = M.copy(rRaw)
+    rDraft.newVehicles = "keep"
+    rDraft.respawn = nil
+    rDraft.sources.MilPack = nil
+    rDraft.vehicles["MilPack.Scout"] = { enabled = false, multiplier = 3 }
+    rDraft.zones.parkingstall.skins["Base.CarNormal"] = 1
+    local rDiff = M.changes(rRaw, rDraft)
+    check(#rDiff == 7, "（前提）7 種變更同時存在（" .. #rDiff .. "）")
+    for _, e in ipairs(rDiff) do M.revert(rDraft, e) end
+    check(#M.changes(rRaw, rDraft) == 0 and rDraft.vehicles["MilPack.Scout"].enabled == true
+        and rDraft.vehicles["MilPack.Scout"].multiplier == 1.5 and rDraft.respawn.unseenHours == 72
+        and rDraft.zones.parkingstall.skins["Base.CarNormal"] == 2,
+        "M.revert 覆蓋全種類，且 vehicle.enabled 直接寫回 raw 的 true（不走 setEnabled）")
+    -- 撤銷為預設時移除鍵與空表
+    local rClean = { schema = 1, newVehicles = "keep", sources = { MilPack = { multiplier = 0.5 } },
+        vehicles = { ["MilPack.M35"] = { multiplier = 2 } },
+        zones = { parkingstall = { skins = { ["Base.CarNormal"] = 1 } } },
+        respawn = { enabled = true } }
+    for _, e in ipairs(M.changes(M.toRaw(M.defaultConfig()), rClean)) do M.revert(rClean, e) end
+    check(rClean.sources.MilPack == nil and rClean.vehicles["MilPack.M35"] == nil and rClean.zones.parkingstall == nil and rClean.respawn == nil,
+        "M.revert 回到預設時清除覆寫鍵與空表")
+end
+-- 重新做原本的三項編輯並套用
+Cl.setWeight("parkingstall", "Base.CarNormal", 55)
+Cl.setParam("parkingstall", "spawnRate", 40)
+Cl.setEnabled("MilPack.M35", false)
 local rev0 = S.state.revision
 local draftGap = true
 Cl.on(function(ev) if ev == "applyResult" and Cl.draft == nil then draftGap = false end end)
-Cl.apply(false)
-check(draftGap, "套用後到新快照送達前草稿一直存在（面板每幀都讀它）")
+Cl.apply(nil)
+check(draftGap and Cl.applying == nil, "套用後到新快照送達前草稿一直存在，完成後清掉 applying")
 check(S.state.revision == rev0 + 1 and live("parkingstall")["Base.CarNormal"].spawnChance == 55 and VehicleZoneDistribution.parkingstall.spawnRate == 40, "伺服器套用面板的設定")
+local rev12 = S.state.revision
 local disk = M.jsonDecode(FS[DIR .. "config.json"])
 check(disk.zones.parkingstall.weights["Base.CarNormal"] == 55 and disk.vehicles["MilPack.M35"].enabled == false, "config.json 寫入面板的設定")
 local hist = readJson(DIR .. "history.json")
@@ -381,7 +428,7 @@ local resetsNow = resets
 advance(61000)
 check(resets == resetsNow, "面板寫的檔不會被輪詢當成外部修改再套一次")
 
-print("情境十三：編輯期間檔案被外部修改 → 提示過期，確認後才覆寫")
+print("情境十三：編輯期間檔案被外部修改 → 提示過期，覆寫必須綁看過的修訂（★2）")
 Cl.setWeight("parkingstall", "Base.CarNormal", 77)
 local cfgNow = M.jsonDecode(FS[DIR .. "config.json"])
 cfgNow.zones.police = { spawnRate = 5 }
@@ -390,35 +437,47 @@ advance(61000)
 check(Cl.stale == S.state.revision and Cl.weightOf("parkingstall", "Base.CarNormal") == 77, "外部修改只提示，不蓋掉編輯中的草稿")
 local results = {}
 Cl.on(function(ev, a) if ev == "applyResult" then results[#results + 1] = a end end)
-Cl.apply(false)
-check(results[1] and results[1].stale == true and live("parkingstall")["Base.CarNormal"].spawnChance == 55, "未確認前拒絕覆寫")
-Cl.apply(true)
-check(results[2] and results[2].ok and live("parkingstall")["Base.CarNormal"].spawnChance == 77, "確認後覆寫")
+Cl.apply(nil)
+check(results[1] and results[1].stale == true and live("parkingstall")["Base.CarNormal"].spawnChance == 55, "未綁新修訂前（apply(nil)）拒絕覆寫")
+Cl.send("apply", { force = true, base = Cl.draftBase, config = Cl.draft })
+check(results[2] and results[2].stale == true and live("parkingstall")["Base.CarNormal"].spawnChance == 55, "直接送 force=true 加舊 base 仍回 stale（伺服器已移除 force）")
+local oldSeen = Cl.latest
+cfgNow = M.jsonDecode(FS[DIR .. "config.json"])
+cfgNow.zones.police = { spawnRate = 12 }
+writeConfig(cfgNow)
+advance(61000)
+Cl.apply(oldSeen)
+check(results[3] and results[3].stale == true and results[3].revision == S.state.revision and live("parkingstall")["Base.CarNormal"].spawnChance == 55,
+    "伺服器再改一次後送舊的 seen 仍回 stale")
+Cl.apply(Cl.latest)
+check(results[4] and results[4].ok and live("parkingstall")["Base.CarNormal"].spawnChance == 77, "送目前看過的修訂（apply(Cl.latest)）成功覆寫")
 
 print("情境十四：面板送來無效設定不會寫檔，也不蓋掉檔案狀態")
+local nr14 = #results
 local diskBefore = FS[DIR .. "config.json"]
 local statusBefore = FS[DIR .. "status.json"]
 Cl.draft.zones.parkingstall.spawnRate = 500
-Cl.apply(false)
-check(results[3] and results[3].ok == false and #results[3].errors == 1, "回報錯誤給送出的人")
+Cl.apply(nil)
+check(results[nr14 + 1] and results[nr14 + 1].ok == false and #results[nr14 + 1].errors == 1, "回報錯誤給送出的人")
 check(FS[DIR .. "config.json"] == diskBefore and FS[DIR .. "status.json"] == statusBefore, "config.json 與 status.json 都沒被改")
 Cl.discard()
 check(#Cl.changes() == 0, "放棄變更回到伺服器設定")
 
 print("情境十五：還原到舊修訂")
-local target = S.state.revision - 2
-Cl.restore(target)
-check(results[4] and results[4].ok and live("parkingstall")["Base.CarNormal"].spawnChance == 55, "還原後生效的是舊修訂的設定")
+local nr15 = #results
+Cl.restore(rev12)
+check(results[nr15 + 1] and results[nr15 + 1].ok and Cl.applying == nil and live("parkingstall")["Base.CarNormal"].spawnChance == 55, "還原後生效的是舊修訂的設定")
 check(readJson(DIR .. "history.json")[#readJson(DIR .. "history.json")].source == "restore", "還原也記進變更紀錄")
 Cl.restore(S.state.revision - 10)
-check(results[5] and results[5].ok == false, "超過保留範圍的修訂拒絕還原")
+check(results[nr15 + 2] and results[nr15 + 2].ok == false and Cl.applying == nil, "超過保留範圍的修訂拒絕還原")
 
-print("情境十六：toRaw／diff 往返")
+print("情境十六：toRaw／changes 往返（M.diff 已移除）")
 local raw = { schema = 1, newVehicles = "keep", sources = {}, vehicles = { ["Base.CarNormal"] = { enabled = false } },
     zones = { parkingstall = { spawnRate = 20, weights = { ["Base.SmallCar"] = 3 } } } }
 local cfgv = M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts })
-check(#M.diff(raw, M.toRaw(cfgv)) == 0, "validate 後轉回原格式沒有差異")
-check(M.diff(raw, { schema = 1, newVehicles = "keep", sources = {}, vehicles = {}, zones = {} })[1] ~= nil, "有差異時列出路徑")
+check(M.diff == nil, "M.diff 已移除")
+check(#M.changes(raw, M.toRaw(cfgv)) == 0, "validate 後轉回原格式沒有差異")
+check(#M.changes(raw, { schema = 1, newVehicles = "keep", sources = {}, vehicles = {}, zones = {} }) == 3, "有差異時逐項列出")
 
 print("情境十六之二：草稿的基準修訂（過期時放棄、重新載入、還原、數量與明細一致）")
 Cl.discard()
@@ -443,13 +502,13 @@ local extB = externalEdit(9)
 Cl.request() -- 重開面板
 check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66, "重新載入保留未套用的編輯")
 check(Cl.stale == extB, "重新載入後仍提示伺服器在編輯期間改過")
-Cl.apply(false)
+Cl.apply(nil)
 check(results[nr + 1] and results[nr + 1].stale == true and S.state.revision == extB and VehicleZoneDistribution.police.spawnRate == 9,
     "重新載入後套用仍要確認，不會不經確認蓋掉別人的修改")
 Cl.discard()
 check(Cl.stale == nil and #Cl.changes() == 0 and Cl.paramOf("police", "spawnRate") == 9, "重新載入後放棄回到伺服器目前的設定")
 Cl.setWeight("parkingstall", "Base.CarNormal", 64)
-Cl.apply(false)
+Cl.apply(nil)
 check(results[nr + 2] and results[nr + 2].ok and S.state.revision == extB + 1, "放棄後的新編輯直接套用，不會被當成過期")
 -- 保留的草稿和新設定一樣（別人套用了同樣的修改）：等於沒有編輯，基準跟著前進
 Cl.setWeight("parkingstall", "Base.CarNormal", 63)
@@ -472,7 +531,7 @@ Cl.setParam("police", "spawnRate", 8)
 check(Cl.stale == nil and Cl.draftBase == extE and #Cl.changes() == 0, "改到和快照一樣就不再提示過期")
 Cl.setWeight("parkingstall", "Base.CarNormal", 61)
 local nr2 = #results
-Cl.apply(false)
+Cl.apply(nil)
 check(results[nr2 + 1] and results[nr2 + 1].ok and S.state.revision == extE + 1, "改回後的新編輯直接套用")
 -- 編輯中別人改了、再把自己的編輯改回：沒有未套用的變更，但手上的快照落後，照樣提示；放棄（不必確認）會重新載入
 Cl.setWeight("parkingstall", "Base.CarNormal", 58)
@@ -488,8 +547,8 @@ Cl.setWeight("parkingstall", "Base.CarNormal", 60)
 local extF = externalEdit(6)
 Cl.handlers.changed = realChanged
 check(Cl.stale == nil and Cl.data.revision < extF, "（前提）沒收到 changed 時客戶端不知道過期")
-Cl.apply(false)
-check(results[nr2 + 2] and results[nr2 + 2].stale == true and Cl.stale == extF, "套用被拒時記下伺服器目前的修訂")
+Cl.apply(false) -- 既有 E2E 呼叫端仍傳 false，tonumber(false) 為 nil 應退回 draftBase
+check(results[nr2 + 2] and results[nr2 + 2].stale == true and Cl.stale == extF, "套用被拒時記下伺服器目前的修訂（apply(false) 仍相容）")
 Cl.discard()
 check(Cl.data.revision == extF and Cl.paramOf("police", "spawnRate") == 6 and #Cl.changes() == 0, "只靠套用被拒得知過期，放棄也會重新載入")
 -- 較新修訂的 changed 比較早請求的快照先到（回覆之間沒有先後保證）：晚到的舊快照不會蓋掉已知的較新修訂
@@ -527,49 +586,129 @@ cM.sources = {}
 writeConfig(cM)
 advance(61000)
 Cl.discard()
+-- ★1：套用送出到快照抵達之間插入編輯，快照抵達後編輯必須保留、draftBase 對齊剛套用的新修訂
+do
+    Cl.setWeight("parkingstall", "Base.CarNormal", 68)
+    local doneOrig = Cl.handlers.done
+    Cl.handlers.done = function(a)
+        Cl.handlers.done = doneOrig
+        Cl.setParam("parkingstall", "spawnRate", 35) -- 送出套用後、新快照抵達前插入的新編輯
+        doneOrig(a)
+    end
+    local nr3 = #results
+    Cl.apply(nil)
+    Cl.handlers.done = doneOrig
+    local r1 = S.state.revision
+    local pending1 = Cl.changes()
+    check(results[nr3 + 1] and results[nr3 + 1].ok and Cl.paramOf("parkingstall", "spawnRate") == 35
+        and Cl.weightOf("parkingstall", "Base.CarNormal") == 68, "★1：套用送出到快照之間的編輯保留")
+    check(#pending1 == 1 and pending1[1].k == "param" and pending1[1].p == "spawnRate" and pending1[1].b == 35,
+        "★1：未套用變更只剩那筆新插入的編輯")
+    check(Cl.draftBase == r1 and Cl.stale == nil, "★1：draftBase 對齊剛套用的新修訂，不誤報過期")
+    Cl.apply(nil)
+    check(results[nr3 + 2] and results[nr3 + 2].ok and S.state.revision == r1 + 1
+        and VehicleZoneDistribution.parkingstall.spawnRate == 35 and #Cl.changes() == 0,
+        "★1：保留的編輯再套用直接成功")
+    -- ★1 邊界：快照抵達前把剛套用的欄位改回舊值（相對舊快照 dirty==false，相對新快照有變更）也不得被覆蓋
+    local prevCarW = Cl.weightOf("parkingstall", "Base.CarNormal")
+    Cl.setWeight("parkingstall", "Base.CarNormal", 72)
+    Cl.handlers.done = function(a)
+        Cl.handlers.done = doneOrig
+        Cl.setWeight("parkingstall", "Base.CarNormal", prevCarW)
+        doneOrig(a)
+    end
+    Cl.apply(nil)
+    Cl.handlers.done = doneOrig
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == prevCarW and #Cl.changes() == 1 and Cl.draftBase == S.state.revision,
+        "★1 邊界：快照前把欄位改回舊快照值也不會被新快照覆蓋")
+    Cl.discard()
+    -- ★3：對已有覆寫的區 resetZone 後，該區雖已不在 draft.zones，仍在 changedZones() 裡
+    check(Cl.changedZones().parkingstall == nil and Cl.changedZones() == Cl.changedZones(), "★3：乾淨時不在 changedZones，且同表快取")
+    Cl.resetZone("parkingstall")
+    check(Cl.draft.zones.parkingstall == nil and Cl.changedZones().parkingstall == true,
+        "★3：對已套用覆寫的區 resetZone 後，draft.zones 無此鍵但仍在 changedZones() 裡")
+    Cl.discard()
+    Cl.setEnabled("Base.SmallCar", false)
+    check(Cl.changedZones().parkingstall == nil and Cl.changedZones().police == nil, "★3：非區域變更不把區域放進 changedZones()")
+    Cl.discard()
+    -- 新加入再移出變更數不變；原版車移出後可用 resetZoneWeights 加回
+    local nAdd0 = #Cl.changes()
+    Cl.setWeight("parkingstall", "Base.VanAmbulance", 10)
+    check(#Cl.changes() == nAdd0 + 1, "新加入原本不在這區的車算一項變更")
+    Cl.setWeight("parkingstall", "Base.VanAmbulance", 0)
+    check(#Cl.changes() == nAdd0 and (Cl.draft.zones.parkingstall.weights or {})["Base.VanAmbulance"] == nil,
+        "base 無此車且權重設 0 時移除覆寫，新加入再移出變更數不變")
+    Cl.setWeight("business", "Base.SmallCar", 0)
+    check(Cl.weightOf("business", "Base.SmallCar") == 0 and #Cl.changes() == nAdd0 + 1, "原版車設 0 記成移除覆寫")
+    Cl.resetZoneWeights("business", { "Base.SmallCar" })
+    check(Cl.weightOf("business", "Base.SmallCar") == 10 and #Cl.changes() == nAdd0 and Cl.draft.zones.business == nil,
+        "原版車移出後用 resetZoneWeights 加回，權重還原且不留空表")
+end
 
 print("情境十七：面板的來源／車輛倍率（整包調降，其他來源占比跟著上升）")
-Cl.discard()
-Cl.setEnabled("MilPack.M35", true) -- 情境十二已套用停用；先放回區域清單
-local n0 = #Cl.changes()
-local function shares(zone)
-    local total, by = 0, {}
-    for s, def in pairs(Cl.effective()[zone].vehicles) do
-        total = total + def.spawnChance
-        local src = Cl.data.info.sourceOf[s]
-        by[src] = (by[src] or 0) + def.spawnChance
+do
+    Cl.discard()
+    local curBeforeM35 = Cl.currentShare("parkingstall", "MilPack.M35")
+    local curBeforeCar = Cl.currentShare("parkingstall", "Base.CarNormal")
+    local curParamBefore = Cl.currentParam("parkingstall", "spawnRate")
+    local curParamDefault = Cl.currentParam("parkingstall", "chanceToSpawnKey")
+    check(curBeforeM35 == 0 and curBeforeCar > 0 and curParamBefore == 35 and curParamDefault == M.PARAM_DEFAULTS.chanceToSpawnKey,
+        "目前占比與目前參數反映伺服器已套用設定（未覆寫參數退回引擎預設）")
+    Cl.setEnabled("MilPack.M35", true) -- 情境十二已套用停用；先放回區域清單
+    local n0 = #Cl.changes()
+    local function shares(zone)
+        local total, by = 0, {}
+        for s, def in pairs(Cl.effective()[zone].vehicles) do
+            total = total + def.spawnChance
+            local src = Cl.data.info.sourceOf[s]
+            by[src] = (by[src] or 0) + def.spawnChance
+        end
+        return total, by
     end
-    return total, by
-end
-local mixedZone, modSrc
-for zone in pairs(Cl.effective()) do
-    local _, by = shares(zone)
-    for src in pairs(by) do
-        if src ~= M.VANILLA and by[M.VANILLA] then mixedZone, modSrc = zone, src end
+    local mixedZone, modSrc
+    for zone in pairs(Cl.effective()) do
+        local _, by = shares(zone)
+        for src in pairs(by) do
+            if src ~= M.VANILLA and by[M.VANILLA] then mixedZone, modSrc = zone, src end
+        end
     end
+    check(mixedZone ~= nil, "測試資料有同時含原版與 MOD 車的區域")
+    local t0, by0 = shares(mixedZone)
+    local baseW, baseT = 0, 0
+    for s2, d in pairs(Cl.data.base.zones[mixedZone].vehicles) do
+        baseT = baseT + d.spawnChance
+        if s2 == "MilPack.M35" then baseW = d.spawnChance end
+    end
+    local b0 = Cl.baseShare(mixedZone, "MilPack.M35")
+    Cl.setMultiplier("sources", M.VANILLA, 0.5)
+    Cl.setParam("parkingstall", "spawnRate", 75)
+    check(Cl.baseShare(mixedZone, "MilPack.M35") == b0 and math.abs(b0 - baseW / baseT) < 1e-9, "原本占比（baseShare）照原始分布算，不受草稿影響")
+    check(Cl.currentShare(mixedZone, "MilPack.M35") == curBeforeM35 and Cl.currentShare(mixedZone, "Base.CarNormal") == curBeforeCar
+        and Cl.currentParam("parkingstall", "spawnRate") == curParamBefore,
+        "目前占比（currentShare）與目前參數（currentParam）不受草稿影響")
+    Cl.setParam("parkingstall", "spawnRate", curParamBefore)
+    local t1, by1 = shares(mixedZone)
+    local expect = by0[modSrc] / (by0[M.VANILLA] * 0.5 + by0[modSrc])
+    check(math.abs(by1[modSrc] / t1 - expect) < 1e-9 and by1[modSrc] / t1 > by0[modSrc] / t0,
+        "原版整包 ×0.5 後 MOD 占比上升到 " .. string.format("%.1f%%", by1[modSrc] / t1 * 100))
+    check(#Cl.changes() == n0 + 1 and Cl.multOf("sources", M.VANILLA) == 0.5, "來源倍率記成一項變更")
+    -- 套用後目前占比與目前參數跟著更新（原本占比仍不變）
+    Cl.setParam("parkingstall", "spawnRate", 75)
+    local expectedAfter = by1[modSrc] / t1
+    Cl.apply(nil)
+    check(math.abs(Cl.currentShare(mixedZone, "MilPack.M35") - expectedAfter) < 1e-9
+        and Cl.currentParam("parkingstall", "spawnRate") == 75
+        and Cl.baseShare(mixedZone, "MilPack.M35") == b0,
+        "套用後目前占比與目前參數跟著新快照更新，原版占比不變")
+    -- 復原倍率測「調回 1 不留覆寫」與「清掉倍率不影響停用」
+    Cl.setMultiplier("sources", M.VANILLA, 1)
+    check(Cl.draft.sources[M.VANILLA] == nil, "倍率調回 1 不留覆寫")
+    Cl.setEnabled("MilPack.M35", false)
+    Cl.setMultiplier("vehicles", "MilPack.M35", 2)
+    Cl.setMultiplier("vehicles", "MilPack.M35", 1)
+    check(Cl.draft.vehicles["MilPack.M35"] and Cl.draft.vehicles["MilPack.M35"].enabled == false, "清掉車輛倍率不會連停用一起清掉")
+    Cl.discard()
 end
-check(mixedZone ~= nil, "測試資料有同時含原版與 MOD 車的區域")
-local t0, by0 = shares(mixedZone)
-local baseW, baseT = 0, 0
-for s2, d in pairs(Cl.data.base.zones[mixedZone].vehicles) do
-    baseT = baseT + d.spawnChance
-    if s2 == "MilPack.M35" then baseW = d.spawnChance end
-end
-local b0 = Cl.baseShare(mixedZone, "MilPack.M35")
-Cl.setMultiplier("sources", M.VANILLA, 0.5)
-check(Cl.baseShare(mixedZone, "MilPack.M35") == b0 and math.abs(b0 - baseW / baseT) < 1e-9, "原本占比照原始分布算，不受草稿影響")
-local t1, by1 = shares(mixedZone)
-local expect = by0[modSrc] / (by0[M.VANILLA] * 0.5 + by0[modSrc])
-check(math.abs(by1[modSrc] / t1 - expect) < 1e-9 and by1[modSrc] / t1 > by0[modSrc] / t0,
-    "原版整包 ×0.5 後 MOD 占比上升到 " .. string.format("%.1f%%", by1[modSrc] / t1 * 100))
-check(#Cl.changes() == n0 + 1 and Cl.multOf("sources", M.VANILLA) == 0.5, "來源倍率記成一項變更")
-Cl.setMultiplier("sources", M.VANILLA, 1)
-check(#Cl.changes() == n0 and Cl.draft.sources[M.VANILLA] == nil, "倍率調回 1 不留覆寫")
-Cl.setEnabled("MilPack.M35", false)
-Cl.setMultiplier("vehicles", "MilPack.M35", 2)
-Cl.setMultiplier("vehicles", "MilPack.M35", 1)
-check(Cl.draft.vehicles["MilPack.M35"] and Cl.draft.vehicles["MilPack.M35"].enabled == false, "清掉車輛倍率不會連停用一起清掉")
-Cl.discard()
 
 -- 生效表的指紋（區域權重、塗裝序號與參數；jsonEncode 依鍵排序）
 local function liveFingerprint()
@@ -1122,6 +1261,16 @@ writeConfig({})
 advance(61000)
 advance(1000)
 check(R.on == false and T.enabledAt == nil and T.count() == 0, "關閉後停止記錄並清掉足跡")
+do
+    local sumMp = R.summary()
+    local realIsServer = isServer
+    isServer = function() return false end
+    local sumSp = R.summary()
+    isServer = realIsServer
+    Cl.request()
+    check(sumMp.minDist == R.MP_MIN and sumSp.minDist == R.SP_MIN and Cl.data.respawn and Cl.data.respawn.minDist == R.MP_MIN,
+        "R.summary().minDist 依多人／單人回報最小距離並隨快照送到客戶端")
+end
 
 print("情境二十九：生成到身邊（由近到遠、不疊車、牆與室內、樓上、權限、亂送的參數）")
 PLACED, OCC, R.spawned, R.loaded, R.loadedOld = {}, {}, {}, {}, {}

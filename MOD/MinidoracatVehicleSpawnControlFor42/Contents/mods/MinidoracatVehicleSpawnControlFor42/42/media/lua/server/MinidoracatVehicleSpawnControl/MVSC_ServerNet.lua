@@ -66,7 +66,8 @@ function N.sendSnapshot(player)
     end
     if n > 0 then N.reply(player, "vehicles", { sync = sync, items = batch }) end
     N.reply(player, "done", { sync = sync, revision = S.state.revision, config = M.toRaw(S.cfg),
-        status = statusCopy(), history = M.copy(S.history), respawn = M.Respawn and M.Respawn.summary() or nil })
+        status = statusCopy(), history = M.copy(S.history), respawn = M.Respawn and M.Respawn.summary() or nil,
+        backupSlots = S.BACKUP_SLOTS })
 end
 
 local function username(player)
@@ -79,13 +80,13 @@ N.handlers.hello = function(player)
     N.sendSnapshot(player)
 end
 
--- args = { base = 草稿開始編輯時的修訂號（保留草稿的重新載入不會推進它）, config = raw 設定, force = 覆寫外部修改 }
+-- args = { base = 草稿基準修訂號（或確認覆寫時使用者看過的修訂號）, config = raw 設定 }
 N.handlers.apply = function(player, args)
     if type(args.config) ~= "table" then
         N.reply(player, "applyResult", { ok = false, errors = { "missing config" } })
         return
     end
-    if not args.force and tonumber(args.base) ~= S.state.revision then
+    if tonumber(args.base) ~= S.state.revision then
         N.reply(player, "applyResult", { ok = false, stale = true, revision = S.state.revision })
         return
     end

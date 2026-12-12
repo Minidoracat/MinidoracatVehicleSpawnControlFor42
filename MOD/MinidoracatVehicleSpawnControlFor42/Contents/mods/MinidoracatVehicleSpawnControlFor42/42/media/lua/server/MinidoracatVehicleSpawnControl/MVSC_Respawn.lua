@@ -605,7 +605,8 @@ function R.summary(now)
     return { on = R.on == true, indexOk = R.indexOk == true, zones = #R.zones, stalls = R.stallCount or 0,
         placed = R.placedTotal, recent = recent,
         window = { placed = w.placed, near = w.near, blocked = w.blocked, protected = w.protected, rejected = w.rejected },
-        trackedFor = T.enabledAt and (now - T.enabledAt) or 0, unseenHours = cfg.unseenHours }
+        trackedFor = T.enabledAt and (now - T.enabledAt) or 0, unseenHours = cfg.unseenHours,
+        minDist = isServer() and R.MP_MIN or R.SP_MIN }
 end
 
 function R.configure(cfg, now)

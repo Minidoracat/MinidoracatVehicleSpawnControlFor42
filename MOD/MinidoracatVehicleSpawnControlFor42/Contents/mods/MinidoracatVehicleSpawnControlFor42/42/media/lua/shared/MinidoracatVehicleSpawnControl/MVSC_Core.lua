@@ -374,37 +374,6 @@ function M.toRaw(cfg)
     return raw
 end
 
--- 兩份 raw 設定的差異路徑（排序後）；區域分頁的「已修改」標記用。
--- 未套用變更的數量與清單改用 M.changes：設定檔明寫倍率 1 與沒寫要算相同
-local function diffInto(a, b, path, out)
-    -- 一邊沒有、一邊是表：當成空表比，才會逐欄列出（整個區域新增時不能只算一項）
-    if a == nil and type(b) == "table" then a = {} end
-    if b == nil and type(a) == "table" then b = {} end
-    local ta, tb = type(a) == "table", type(b) == "table"
-    if not ta and not tb then
-        if a ~= b then out[#out + 1] = path end
-        return
-    end
-    if ta ~= tb then out[#out + 1] = path return end
-    local keys = {}
-    for k in pairs(a) do keys[k] = true end
-    for k in pairs(b) do keys[k] = true end
-    for k in pairs(keys) do
-        local sub = path == "" and tostring(k) or (path .. "." .. tostring(k))
-        local va, vb = a[k], b[k]
-        -- 空表與不存在視為相同（例如 zones.x.weights = {}）
-        local ea = type(va) == "table" and M.sortedKeys(va)[1] == nil
-        local eb = type(vb) == "table" and M.sortedKeys(vb)[1] == nil
-        if not ((va == nil or ea) and (vb == nil or eb)) then diffInto(va, vb, sub, out) end
-    end
-end
-
-function M.diff(a, b)
-    local out = {}
-    diffInto(a, b, "", out)
-    return M.sortSafe(out)
-end
-
 function M.head(list, n)
     local out = {}
     for i = 1, math.min(#list, n) do out[i] = list[i] end
@@ -413,7 +382,7 @@ end
 
 -- 兩份 raw 設定的結構化差異（變更紀錄與「未套用變更」用來寫人看得懂的摘要）。
 -- 每項 { k = 種類, z = 區域, s = 車／來源, p = 參數, a = 舊值, b = 新值 }；k：policy／respawn／source／vehicle／param／weight／skin。
--- 不用 diff 的點號路徑：車名本身含點（Base.CarNormal），拆不回來
+-- 不用點號路徑：車名本身含點（Base.CarNormal），拆不回來
 function M.changes(a, b)
     a, b = a or {}, b or {}
     local out = {}
@@ -450,4 +419,107 @@ function M.changes(a, b)
         each(x.skins, y.skins, function(s, sa, sb) add({ k = "skin", z = zone, s = s, a = sa, b = sb }) end)
     end)
     return out
+end
+
+local function pruneZone(raw, zone)
+    local z = raw.zones and raw.zones[zone]
+    if not z then return end
+    if z.weights and isEmpty(z.weights) then z.weights = nil end
+    if z.skins and isEmpty(z.skins) then z.skins = nil end
+    if isEmpty(z) then raw.zones[zone] = nil end
+end
+
+-- 把 M.changes 產出的單一項目 e（{ k, z, s, p, a, b }）寫回舊值 e.a；等於預設就移除鍵，空子表一起清。
+-- vehicle.enabled 直接寫 raw（nil／true／false），不走 Client.setEnabled（避免受目前的 newVehicles 影響）
+function M.revert(raw, e)
+    if not (raw and e) then return false end
+    local k = e.k
+    if k == "policy" then
+        raw.newVehicles = e.a
+    elseif k == "respawn" then
+        if e.a == nil or e.a == M.RESPAWN_DEFAULTS[e.p] then
+            if raw.respawn then
+                raw.respawn[e.p] = nil
+                if isEmpty(raw.respawn) then raw.respawn = nil end
+            end
+        else
+            raw.respawn = raw.respawn or {}
+            raw.respawn[e.p] = e.a
+        end
+    elseif k == "source" then
+        if e.a == nil or e.a == 1 then
+            if raw.sources and raw.sources[e.s] then
+                raw.sources[e.s].multiplier = nil
+                if isEmpty(raw.sources[e.s]) then raw.sources[e.s] = nil end
+            end
+        else
+            raw.sources = raw.sources or {}
+            raw.sources[e.s] = raw.sources[e.s] or {}
+            raw.sources[e.s].multiplier = e.a
+        end
+    elseif k == "vehicle" then
+        if e.p == "enabled" then
+            if e.a == nil then
+                if raw.vehicles and raw.vehicles[e.s] then
+                    raw.vehicles[e.s].enabled = nil
+                    if isEmpty(raw.vehicles[e.s]) then raw.vehicles[e.s] = nil end
+                end
+            else
+                raw.vehicles = raw.vehicles or {}
+                raw.vehicles[e.s] = raw.vehicles[e.s] or {}
+                raw.vehicles[e.s].enabled = e.a
+            end
+        elseif e.p == "multiplier" then
+            if e.a == nil or e.a == 1 then
+                if raw.vehicles and raw.vehicles[e.s] then
+                    raw.vehicles[e.s].multiplier = nil
+                    if isEmpty(raw.vehicles[e.s]) then raw.vehicles[e.s] = nil end
+                end
+            else
+                raw.vehicles = raw.vehicles or {}
+                raw.vehicles[e.s] = raw.vehicles[e.s] or {}
+                raw.vehicles[e.s].multiplier = e.a
+            end
+        else
+            return false
+        end
+    elseif k == "param" then
+        if e.a == nil then
+            if raw.zones and raw.zones[e.z] then
+                raw.zones[e.z][e.p] = nil
+                pruneZone(raw, e.z)
+            end
+        else
+            raw.zones = raw.zones or {}
+            raw.zones[e.z] = raw.zones[e.z] or {}
+            raw.zones[e.z][e.p] = e.a
+        end
+    elseif k == "weight" then
+        if e.a == nil then
+            if raw.zones and raw.zones[e.z] and raw.zones[e.z].weights then
+                raw.zones[e.z].weights[e.s] = nil
+                pruneZone(raw, e.z)
+            end
+        else
+            raw.zones = raw.zones or {}
+            raw.zones[e.z] = raw.zones[e.z] or {}
+            raw.zones[e.z].weights = raw.zones[e.z].weights or {}
+            raw.zones[e.z].weights[e.s] = e.a
+        end
+    elseif k == "skin" then
+        if e.a == nil then
+            if raw.zones and raw.zones[e.z] and raw.zones[e.z].skins then
+                raw.zones[e.z].skins[e.s] = nil
+                pruneZone(raw, e.z)
+            end
+        else
+            raw.zones = raw.zones or {}
+            raw.zones[e.z] = raw.zones[e.z] or {}
+            raw.zones[e.z].skins = raw.zones[e.z].skins or {}
+            raw.zones[e.z].skins[e.s] = e.a
+        end
+    else
+        return false
+    end
+    return true
 end
