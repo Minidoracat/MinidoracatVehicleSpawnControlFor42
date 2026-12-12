@@ -124,7 +124,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [list]
 [*] [b]Every apply is recorded[/b]: the revision, time, source (panel, config file, startup or restore), who made it and what changed.
 [*] [b]Restarts[/b]: a restart with unchanged settings does not add an entry.
-[*] [b]Restore[/b]: you can restore any of the last 10 revisions that were in effect.
+[*] [b]Restore[/b]: you can restore any of the last 10 revisions that were in effect; apply or discard your pending changes first.
 [*] [b]Offline edits[/b]: edits made to the config file while the server was offline are listed at the next startup.
 [/list]
 === 🧰 Parking lot refill (off by default)
@@ -173,7 +173,7 @@ The files live in the Zomboid folder under [b]Lua/MinidoracatVehicleSpawnControl
 [*] [b]How often[/b]: config.json is checked once a minute and only re-read when its content changed; a valid file is applied and status.json is updated.
 [*] [b]PauseEmpty[/b]: if this server option is on (the default), nothing is checked while no player is online; it waits until someone joins.
 [*] [b]Mistakes[/b]: a mistake rejects the whole file and keeps the settings that were already in effect; status.json and the panel's Config file tab show the line or field and how to fix it.
-[*] [b]Editing at the same time[/b]: if someone edits the file while you are editing in the panel, you are asked before your changes overwrite it.
+[*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), you are asked before your changes overwrite theirs; discarding reloads their settings.
 [/list]
 === ⚙️ config.json fields
 [code]

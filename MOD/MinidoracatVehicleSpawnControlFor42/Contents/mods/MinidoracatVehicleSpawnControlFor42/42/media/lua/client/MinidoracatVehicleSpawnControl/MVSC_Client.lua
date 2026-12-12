@@ -9,6 +9,8 @@ M.NET_MODULE = "MinidoracatVehicleSpawnControl"
 
 C.data = nil      -- { revision, base = { zones, aliasOf }, catalog, info, config, status, history }
 C.draft = nil     -- raw 設定（與 config.json 同格式），面板編輯的對象
+C.draftBase = nil -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
+C.latest = nil    -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
 C.listeners = {}
 
 -- ---------------------------------------------------------------- 傳輸
@@ -37,6 +39,18 @@ function C.request()
 end
 
 -- ---------------------------------------------------------------- 快照組裝
+-- 只進不退：多人時較新修訂的通知可能比較早請求的快照先到
+local function seen(rev)
+    rev = tonumber(rev)
+    if rev and rev > (C.latest or 0) then C.latest = rev end
+end
+
+-- 草稿的基準不是已知最新的修訂：提示過期（有編輯時套用要確認才覆寫；放棄會重新載入）。
+-- 沒有編輯時基準一律等於手上的快照（快照、放棄、改回原值都會對齊），所以這也涵蓋「快照本身落後」
+local function syncStale()
+    C.stale = C.latest ~= nil and C.draftBase ~= C.latest and C.latest or nil
+end
+
 local function buildInfo(catalog)
     local info = { scripts = {}, sourceOf = {}, isNew = {} }
     for full, v in pairs(catalog) do
@@ -73,10 +87,12 @@ local function finishSnapshot(args)
         config = args.config or M.toRaw(M.defaultConfig()), status = args.status or {}, history = args.history or {},
         respawn = type(respawn) == "table" and respawn or nil }
     C.loading = nil
-    C.stale = nil
-    if not dirty or C.replaceDraft then C.draft = M.copy(C.data.config) end
+    seen(args.revision)
+    -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；和新設定已經一樣就等於沒有編輯，換成新快照
+    if not dirty or C.replaceDraft or not C.hasChanges() then C.draft, C.draftBase = M.copy(C.data.config), args.revision end
     C.replaceDraft = nil
     C.version = (C.version or 0) + 1
+    syncStale()
     emit("loaded", args)
 end
 
@@ -97,14 +113,20 @@ C.handlers = {
     applyResult = function(args)
         -- 套用成功：下一份快照直接成為草稿。草稿本身不清空——快照送達前面板每幀都還在讀它
         if args.ok then C.replaceDraft = true end
+        -- 過期拒絕帶著伺服器目前的修訂：就算漏收了 changed，放棄時也知道要重新載入
+        if args.stale then
+            seen(args.revision)
+            syncStale()
+        end
         emit("applyResult", args)
         if args.ok then C.request() end
     end,
     changed = function(args)
         if not C.data then return end
+        if args.ok then seen(args.revision) end
         if args.ok and args.revision ~= C.data.revision then
             if C.hasChanges() then
-                C.stale = args.revision -- 有未套用的編輯：只提示，不蓋掉
+                syncStale() -- 有未套用的編輯：只提示，不蓋掉
                 emit("stale", args)
             else
                 C.request()
@@ -114,7 +136,12 @@ C.handlers = {
             emit("status", args)
         end
     end,
-    denied = function(args) emit("denied", args) end,
+    -- 重新載入被拒（面板開著時被拿掉權限）：快照不會來了，結束這次載入，不卡在「載入中」。
+    -- 已收到 begin 的載入是另一次獲准的請求（回覆之間沒有先後保證），不取消
+    denied = function(args)
+        if args.cmd == "hello" and C.loading and not C.loading.sync then C.loading = nil end
+        emit("denied", args)
+    end,
     spawnResult = function(args) emit("spawnResult", args) end,
 }
 
@@ -139,27 +166,41 @@ function C.revisionOrigin()
 end
 
 -- ---------------------------------------------------------------- 草稿
+-- 用 M.changes（不是路徑級的 M.diff）：數量要和「未套用變更」列出的明細一致，設定檔明寫倍率 1 與沒寫算相同。
+-- 面板每幀問好幾次：草稿的修改都經過 touched／discard／快照（C.version 遞增），依版本與兩份表快取
 function C.changes()
     if not (C.data and C.draft) then return {} end
-    return M.diff(C.data.config, C.draft)
+    local c = C.changesCache
+    if not (c and c.version == C.version and c.data == C.data and c.draft == C.draft) then
+        c = { version = C.version, data = C.data, draft = C.draft, list = M.changes(C.data.config, C.draft) }
+        C.changesCache = c
+    end
+    return c.list
 end
 
 function C.hasChanges()
     return #C.changes() > 0
 end
 
+-- 伺服器在編輯期間換了修訂而手上的快照還是舊的：放棄後重新載入，回到伺服器目前的設定
 function C.discard()
-    if C.data then C.draft = M.copy(C.data.config) end
+    if not C.data then return end
+    local reload = C.latest ~= nil and C.latest ~= C.data.revision
+    C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
+    syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = (C.version or 0) + 1
     emit("draft")
+    if reload then C.request() end
 end
 
 function C.apply(force)
     if not (C.data and C.draft) then return end
-    C.send("apply", { base = C.data.revision, config = C.draft, force = force == true })
+    C.send("apply", { base = C.draftBase, config = C.draft, force = force == true })
 end
 
+-- 還原成功會以新快照取代草稿，有未套用的編輯時不送（面板同時停用按鈕並說明）
 function C.restore(revision)
+    if C.hasChanges() then return end
     C.send("restore", { revision = revision })
 end
 
@@ -189,7 +230,12 @@ end
 
 local function touched()
     C.version = (C.version or 0) + 1
-    if (C.muted or 0) == 0 then emit("draft") end
+    if (C.muted or 0) > 0 then return end
+    -- 改到和快照一樣就等於沒有編輯：基準對齊這份快照（快照已落後時照樣提示，放棄會重新載入）。
+    -- 不在這裡重新載入：單人會在滑桿拖曳的呼叫堆疊裡同步換掉草稿
+    if C.data and not C.hasChanges() then C.draftBase = C.data.revision end
+    syncStale()
+    emit("draft")
 end
 
 -- 批次編輯：中間不發 draft 事件，結束只發一次（一次改上百台車時面板不必逐台重建）

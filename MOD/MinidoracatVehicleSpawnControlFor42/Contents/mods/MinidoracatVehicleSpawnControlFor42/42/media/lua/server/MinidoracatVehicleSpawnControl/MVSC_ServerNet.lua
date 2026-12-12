@@ -79,7 +79,7 @@ N.handlers.hello = function(player)
     N.sendSnapshot(player)
 end
 
--- args = { base = 面板載入時的修訂號, config = raw 設定, force = 覆寫外部修改 }
+-- args = { base = 草稿開始編輯時的修訂號（保留草稿的重新載入不會推進它）, config = raw 設定, force = 覆寫外部修改 }
 N.handlers.apply = function(player, args)
     if type(args.config) ~= "table" then
         N.reply(player, "applyResult", { ok = false, errors = { "missing config" } })
@@ -147,7 +147,7 @@ function N.onClientCommand(module, command, player, args)
     if not fn then return end
     if not N.canAdmin(player) then
         print(M.LOG .. "denied " .. tostring(command) .. " from " .. username(player))
-        N.reply(player, "denied", {})
+        N.reply(player, "denied", { cmd = command })
         return
     end
     if not S.base then

@@ -331,6 +331,7 @@ admin = false
 sent = {}
 Cl.request()
 check(sent[1] == "denied" and #sent == 1 and Cl.data == nil, "非管理員只收到 denied")
+check(Cl.loading == nil, "重新載入被拒就結束載入，不卡在「載入中」")
 local revBefore = readJson(DIR .. "status.json").revision
 Cl.data = { revision = revBefore }
 Cl.draft = { zones = { parkingstall = { spawnRate = 99 } } }
@@ -418,6 +419,114 @@ local raw = { schema = 1, newVehicles = "keep", sources = {}, vehicles = { ["Bas
 local cfgv = M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts })
 check(#M.diff(raw, M.toRaw(cfgv)) == 0, "validate 後轉回原格式沒有差異")
 check(M.diff(raw, { schema = 1, newVehicles = "keep", sources = {}, vehicles = {}, zones = {} })[1] ~= nil, "有差異時列出路徑")
+
+print("情境十六之二：草稿的基準修訂（過期時放棄、重新載入、還原、數量與明細一致）")
+Cl.discard()
+local nr = #results
+-- 外部改 police 的生成率；回傳改完的修訂號
+local function externalEdit(rate)
+    local c = M.jsonDecode(FS[DIR .. "config.json"])
+    c.zones.police = c.zones.police or {}
+    c.zones.police.spawnRate = rate
+    writeConfig(c)
+    advance(61000)
+    return S.state.revision
+end
+Cl.setWeight("parkingstall", "Base.CarNormal", 66)
+local extA = externalEdit(7)
+check(Cl.stale == extA and Cl.data.revision < extA, "有草稿時外部修改只提示")
+Cl.discard()
+check(Cl.stale == nil and Cl.data.revision == extA and #Cl.changes() == 0 and Cl.paramOf("police", "spawnRate") == 7,
+    "過期時放棄會重新載入伺服器目前的設定（不是回到舊快照）")
+Cl.setWeight("parkingstall", "Base.CarNormal", 66)
+local extB = externalEdit(9)
+Cl.request() -- 重開面板
+check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66, "重新載入保留未套用的編輯")
+check(Cl.stale == extB, "重新載入後仍提示伺服器在編輯期間改過")
+Cl.apply(false)
+check(results[nr + 1] and results[nr + 1].stale == true and S.state.revision == extB and VehicleZoneDistribution.police.spawnRate == 9,
+    "重新載入後套用仍要確認，不會不經確認蓋掉別人的修改")
+Cl.discard()
+check(Cl.stale == nil and #Cl.changes() == 0 and Cl.paramOf("police", "spawnRate") == 9, "重新載入後放棄回到伺服器目前的設定")
+Cl.setWeight("parkingstall", "Base.CarNormal", 64)
+Cl.apply(false)
+check(results[nr + 2] and results[nr + 2].ok and S.state.revision == extB + 1, "放棄後的新編輯直接套用，不會被當成過期")
+-- 保留的草稿和新設定一樣（別人套用了同樣的修改）：等於沒有編輯，基準跟著前進
+Cl.setWeight("parkingstall", "Base.CarNormal", 63)
+local cC = M.jsonDecode(FS[DIR .. "config.json"])
+cC.zones.parkingstall.weights["Base.CarNormal"] = 63
+writeConfig(cC)
+advance(61000)
+local extD = S.state.revision
+check(Cl.stale == extD, "（前提）別人改成同樣的值時先提示過期")
+Cl.request()
+check(Cl.stale == nil and Cl.draftBase == extD and #Cl.changes() == 0, "保留的草稿和新設定一樣時換成新快照，不留過期提示")
+-- 過期後把編輯改到和新快照一樣（自己的改回、別人的照抄）：基準對齊快照，下一筆編輯直接套用
+Cl.setWeight("parkingstall", "Base.CarNormal", 62)
+local extE = externalEdit(8)
+Cl.request()
+check(Cl.stale == extE and Cl.draftBase == extD, "重新載入保留編輯並提示過期")
+Cl.setWeight("parkingstall", "Base.CarNormal", 63)
+check(Cl.stale == extE, "只改回自己的編輯、別人的修改還沒跟上時仍提示過期")
+Cl.setParam("police", "spawnRate", 8)
+check(Cl.stale == nil and Cl.draftBase == extE and #Cl.changes() == 0, "改到和快照一樣就不再提示過期")
+Cl.setWeight("parkingstall", "Base.CarNormal", 61)
+local nr2 = #results
+Cl.apply(false)
+check(results[nr2 + 1] and results[nr2 + 1].ok and S.state.revision == extE + 1, "改回後的新編輯直接套用")
+-- 編輯中別人改了、再把自己的編輯改回：沒有未套用的變更，但手上的快照落後，照樣提示；放棄（不必確認）會重新載入
+Cl.setWeight("parkingstall", "Base.CarNormal", 58)
+local extG = externalEdit(4)
+Cl.setWeight("parkingstall", "Base.CarNormal", 61)
+check(#Cl.changes() == 0 and Cl.stale == extG and Cl.data.revision < extG, "改回原值後仍提示快照落後")
+Cl.discard()
+check(Cl.data.revision == extG and Cl.stale == nil and Cl.paramOf("police", "spawnRate") == 4, "沒有編輯、只是落後時放棄也會重新載入")
+-- 漏收 changed（例如當時暫時沒有權限），只靠套用被拒得知過期：放棄仍會重新載入
+local realChanged = Cl.handlers.changed
+Cl.handlers.changed = function() end
+Cl.setWeight("parkingstall", "Base.CarNormal", 60)
+local extF = externalEdit(6)
+Cl.handlers.changed = realChanged
+check(Cl.stale == nil and Cl.data.revision < extF, "（前提）沒收到 changed 時客戶端不知道過期")
+Cl.apply(false)
+check(results[nr2 + 2] and results[nr2 + 2].stale == true and Cl.stale == extF, "套用被拒時記下伺服器目前的修訂")
+Cl.discard()
+check(Cl.data.revision == extF and Cl.paramOf("police", "spawnRate") == 6 and #Cl.changes() == 0, "只靠套用被拒得知過期，放棄也會重新載入")
+-- 較新修訂的 changed 比較早請求的快照先到（回覆之間沒有先後保證）：晚到的舊快照不會蓋掉已知的較新修訂
+local realDone = Cl.handlers.done
+local extH
+Cl.handlers.done = function(a)
+    Cl.handlers.done = realDone
+    extH = externalEdit(3) -- 快照送出後伺服器又改了，它的 changed 先處理
+    realDone(a)
+end
+Cl.setWeight("parkingstall", "Base.CarNormal", 59)
+Cl.request()
+Cl.handlers.done = realDone
+check(extH ~= nil and Cl.stale == extH and Cl.data.revision == extH - 1, "晚到的舊快照不會把過期提示退回舊修訂")
+Cl.discard()
+check(Cl.data.revision == extH and Cl.stale == nil and Cl.paramOf("police", "spawnRate") == 3, "放棄時照已知的較新修訂重新載入")
+-- 兩次重新載入重疊：前一次被拒、後一次已開始送快照，拒絕不能取消後一次
+Cl.loading = { sync = "granted", zones = {}, vehicles = {} }
+Cl.handlers.denied({ cmd = "hello" })
+check(Cl.loading and Cl.loading.sync == "granted", "被拒的那次不會取消另一次已開始的載入")
+Cl.loading = nil
+Cl.setWeight("parkingstall", "Base.CarNormal", 66)
+local revR = S.state.revision
+Cl.restore(revR - 1)
+check(S.state.revision == revR and Cl.weightOf("parkingstall", "Base.CarNormal") == 66, "有未套用的編輯時不還原，編輯不會被蓋掉")
+Cl.discard()
+local cM = M.jsonDecode(FS[DIR .. "config.json"])
+cM.sources = { [M.VANILLA] = { multiplier = 1 } } -- 設定檔明寫 1（等於沒有覆寫）
+writeConfig(cM)
+advance(61000)
+Cl.setMultiplier("sources", M.VANILLA, 0.5)
+Cl.setMultiplier("sources", M.VANILLA, 1)
+check(#Cl.changes() == #M.changes(Cl.data.config, Cl.draft) and not Cl.hasChanges(), "改回 1 不算變更：數量與明細一致（設定檔明寫 1 時）")
+cM.sources = {}
+writeConfig(cM)
+advance(61000)
+Cl.discard()
 
 print("情境十七：面板的來源／車輛倍率（整包調降，其他來源占比跟著上升）")
 Cl.discard()

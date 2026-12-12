@@ -142,15 +142,24 @@ function Hist:selectedEntry()
     return row and row.item
 end
 
+-- 有未套用的編輯時不能還原（還原成功會以新快照取代草稿；C.restore 同樣不送）
 function Hist:canRestore(e)
     return e ~= nil and C.data ~= nil and e.revision ~= C.data.revision and C.data.revision - e.revision < 10
+        and not C.hasChanges()
 end
 
 function Hist:onRestore()
     local e = self:selectedEntry()
     if not self:canRestore(e) then return end
+    -- 對話框不擋面板：開著時又改了東西，按確認要說明為什麼沒還原
     W.dialog({ title = T("Restore"), message = T("ConfirmRestore", tostring(e.revision)), confirm = T("Restore"),
-        onConfirm = function() C.restore(e.revision) end })
+        onConfirm = function()
+            if C.hasChanges() then
+                if MVSC_Panel.instance then MVSC_Panel.instance:say(T("RestoreNeedsClean", nil, nil, nil, nil), 8000, true) end
+                return
+            end
+            C.restore(e.revision)
+        end })
 end
 
 function Hist:prerender()
@@ -169,6 +178,12 @@ function Hist:render()
     U.text(self, T("ColWho"), x + 510, hy, "textFaint")
     U.text(self, T("ColSummary"), x + 690, hy, "textFaint")
     self:drawDetail()
+    if C.hasChanges() then
+        local b = self.restoreBtn
+        local tx = b:getX() + b:getWidth() + IN
+        U.text(self, U.fit(T("RestoreNeedsClean", nil, nil, nil, nil), self.width - tx - IN, nil), tx,
+            b:getY() + math.floor((b:getHeight() - FH) / 2), "textMuted", nil)
+    end
 end
 
 -- 每筆紀錄的文字只算一次（每幀都要畫）
@@ -346,11 +361,14 @@ function P:onApply()
     if C.hasChanges() then C.apply(false) end
 end
 
--- 放棄會丟掉所有未套用的編輯且無法復原，先確認（WCAG 3.3.4）
+-- 放棄會丟掉所有未套用的編輯且無法復原，先確認（WCAG 3.3.4）；沒有編輯、只是落後時直接重新載入
 function P:onDiscard()
     local n = #C.changes()
-    if n == 0 then return end
     local panel = self
+    if n == 0 then
+        if C.stale then C.discard() end
+        return
+    end
     W.dialog({ title = T("Discard"), message = T("ConfirmDiscard", tostring(n)), confirm = T("Discard"), danger = true,
         onConfirm = function()
             C.discard()
@@ -360,7 +378,7 @@ function P:onDiscard()
 end
 
 function P:onChanges()
-    local list = M.changes(C.data.config, C.draft)
+    local list = C.changes()
     if #list == 0 then return end
     local lines = {}
     for i, e in ipairs(list) do
@@ -379,7 +397,7 @@ function P:prerender()
     self.changesBtn:setTitle(T("PendingButton", tostring(n)))
     self.changesBtn:setUsable(n > 0)
     self.applyBtn:setUsable(n > 0 and C.data ~= nil)
-    self.discardBtn:setUsable(n > 0)
+    self.discardBtn:setUsable(n > 0 or C.stale ~= nil)
     -- 底部狀態列：分隔線＋狀態圖示＋文字
     local by = self.height - self.barH
     U.fill(self, 1, by, self.width - 2, 1, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")

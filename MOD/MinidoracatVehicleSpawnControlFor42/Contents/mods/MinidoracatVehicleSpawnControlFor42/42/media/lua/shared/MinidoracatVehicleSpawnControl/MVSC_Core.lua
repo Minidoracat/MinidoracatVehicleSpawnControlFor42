@@ -374,7 +374,8 @@ function M.toRaw(cfg)
     return raw
 end
 
--- 兩份 raw 設定的差異路徑（排序後）；面板用來數「未套用變更」並列出清單
+-- 兩份 raw 設定的差異路徑（排序後）；區域分頁的「已修改」標記用。
+-- 未套用變更的數量與清單改用 M.changes：設定檔明寫倍率 1 與沒寫要算相同
 local function diffInto(a, b, path, out)
     -- 一邊沒有、一邊是表：當成空表比，才會逐欄列出（整個區域新增時不能只算一項）
     if a == nil and type(b) == "table" then a = {} end
