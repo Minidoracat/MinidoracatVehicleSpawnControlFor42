@@ -29,12 +29,34 @@ function N.canSpawn(player)
     return role ~= nil and role:hasCapability(Capability.ManipulateVehicle)
 end
 
-function N.reply(player, cmd, args)
-    if isServer() then
-        sendServerCommand(player, M.NET_MODULE, cmd, args or {})
-    elseif M.Client and M.Client.onServerCommand then
-        M.Client.onServerCommand(M.NET_MODULE, cmd, args or {})
+-- 大型設定、歷史或單區車種清單可能單獨就超過引擎的封包容量。
+local batchId = 0
+local function sendParts(player, cmd, args)
+    local text = M.jsonEncode(args, false)
+    batchId = batchId + 1
+    local pos, index = 1, 0
+    while pos <= #text do
+        local last = math.min(pos + 9999, #text)
+        local unit = string.byte(text, last)
+        if unit >= 55296 and unit < 56320 then last = last - 1 end -- 不從 UTF-16 代理對中間切開
+        index = index + 1
+        sendServerCommand(player, M.NET_MODULE, "part", { cmd = cmd, sync = args.sync, batch = batchId,
+            index = index, last = last == #text, text = string.sub(text, pos, last) })
+        pos = last + 1
     end
+end
+
+function N.reply(player, cmd, args)
+    if not isServer() then
+        if M.Client then M.Client.onServerCommand(M.NET_MODULE, cmd, args) end
+        return
+    end
+    if not M.fitsCommand(args) then
+        if args.sync then return sendParts(player, cmd, args) end
+        -- 非請求式的通知只送狀態；錯誤明細留在下一份快照。
+        args = { ok = false, reason = "size", revision = args.revision, source = args.source }
+    end
+    sendServerCommand(player, M.NET_MODULE, cmd, args)
 end
 
 -- 寫入成功後權限可能已變更，不依賴下一次 hello 才取得該修訂的設定、警告與備份狀態。
@@ -86,6 +108,14 @@ local function applyConfig(player, text, source)
         local result = revisionData()
         result.ok = true
         return result
+    end
+    if reason == "conflict" then
+        local before = S.state.revision
+        S.poll()
+        if before ~= S.state.revision then
+            return { ok = false, stale = true, cmd = source == "panel" and "apply" or "restore", revision = S.state.revision }
+        end
+        reason = "save"
     end
     local failure = { ok = false, revision = S.state.revision, reason = reason }
     if not reason then failure.errors = errors end
@@ -173,7 +203,9 @@ function N.onClientCommand(module, command, player, args)
         result = { ok = false, cmd = command, reason = "command" }
         if command == "hello" then result.sync = args.sync end
     end
-    if reply ~= "sent" then N.reply(player, reply, result) end
+    if reply == "sent" then return end
+    if (command == "apply" or command == "restore") and type(args.sync) == "number" then result.sync = args.sync end
+    N.reply(player, reply, result)
 end
 
 -- 任何來源套用或拒絕後，通知線上有權限的人（面板開著就會提示重新載入）

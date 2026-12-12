@@ -289,7 +289,7 @@ end
 -- info = { sourceOf = { [script] = modId }, isNew = { [script] = true }, scripts = { [script] = true } }
 -- 回 { [zone] = { vehicles = {...}, params = {...}, implied = {...}, special = <bool|nil> } }，vehicles 只含權重 > 0 的車；
 -- implied＝設定檔沒寫時實際會用的參數；params＝設定檔明寫值，沒寫就是 implied（面板顯示與「等於就不覆寫」都比 implied）；
--- special 只有快照時是特殊區的才有，清單空時為 false。
+-- 若所有特殊區皆無可用車，chanceToSpawnSpecial 生效值與 implied 皆強制為 0（保留 cfg 原設定），special 只有快照時是特殊區的才有，清單空時為 false。
 function M.enabled(cfg, info, script)
     local v = cfg.vehicles[script]
     if v and v.enabled ~= nil then return v.enabled end
@@ -339,19 +339,26 @@ function M.build(base, cfg, info)
     end
     -- 別的區抽到空清單一樣會中斷（見檔頭）：清單空的區不當特殊區、不改抽特殊車與燒毀車（整區停用＝一台都不生）；
     -- parkingstall 空了，特殊區也不再換成一般車。管理員在設定檔寫明的參數照用。
+    -- 例外：所有 specialCar 區皆無可用車時 VehicleType.specialVehicles 為空，普通區觸發 chanceToSpawnSpecial 會因
+    -- PZArrayUtil.pickRandom 回 null 在 VehicleType.java:191-195 NPE → 生效值與 implied 強制壓 0，原設定留在 cfg 待有池恢復。
     -- 已知限制：燒毀車固定從 normalburnt／specialburnt 抽（VehicleType.java:178-185），只清空其中一張時抽到它仍會中斷；
     -- 要處理得把抽到空的那張導向另一張，等有人這樣設定再做。
     local stallEmpty = out.parkingstall ~= nil and isEmpty(out.parkingstall.vehicles)
+    local hasSpecial = false
+    for name, zone in pairs(base.zones) do
+        if zone.special and not isEmpty(out[name].vehicles) then
+            hasSpecial = true
+            break
+        end
+    end
     for name, zone in pairs(base.zones) do
         local zc = cfg.zones[name]
         local o = out[name]
         local empty = isEmpty(o.vehicles)
         local implied = {}
         for p in pairs(M.ZONE_PARAMS) do implied[p] = zone.params[p] end
-        if empty then
-            implied.chanceToSpawnSpecial = 0
-            implied.chanceToSpawnBurnt = 0
-        end
+        if empty then implied.chanceToSpawnBurnt = 0 end
+        if empty or not hasSpecial then implied.chanceToSpawnSpecial = 0 end
         if zone.special then
             o.special = not empty
             if o.special and stallEmpty then implied.chanceToSpawnNormal = 0 end
@@ -359,6 +366,11 @@ function M.build(base, cfg, info)
         local params = {}
         for p in pairs(M.ZONE_PARAMS) do
             if zc and zc.params[p] ~= nil then params[p] = zc.params[p] else params[p] = implied[p] end
+        end
+        -- VehicleType 會直接取用抽中的特殊車。空池不能抽，但要保留設定供恢復。
+        if not hasSpecial then
+            params.chanceToSpawnSpecial = 0
+            o.specialLocked = true
         end
         o.params, o.implied = params, implied
     end

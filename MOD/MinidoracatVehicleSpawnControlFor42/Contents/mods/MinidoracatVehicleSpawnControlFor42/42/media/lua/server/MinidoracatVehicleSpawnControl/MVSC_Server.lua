@@ -86,6 +86,13 @@ local function normalizeText(text)
     return s
 end
 
+-- disk 為 S.readText 讀回值（readLine 已轉 \n 並去尾換行），expected 為 normalizeText(written)。
+-- 僅明確符合本次寫入內容或其截斷前綴才回真；nil 或外部換入的其他內容一律回假。
+local function isOwnOrPrefix(disk, expected)
+    if disk == nil then return false end
+    return #disk <= #expected and string.sub(expected, 1, #disk) == disk
+end
+
 -- LuaFileWriter 底層是 PrintWriter，寫入錯誤不拋例外也未暴露 checkError（LuaManager.java:6687-6720,12809-12826）；
 -- 寫完讀回比對才能偵測靜默截斷或無法讀回。回傳 ok, readBack。
 local function writeVerified(path, text)
@@ -351,9 +358,17 @@ function S.changesFrom(source, cfg)
     return M.changes(prev, M.toRaw(cfg))
 end
 
--- 寫入 config.json 失敗或 writeLive 失敗時，盡量回寫保全上個有效檔；
--- 若連回寫也失敗，把磁碟現留的截斷內容記為 S.lastText，免得下次輪詢誤把殘檔當新設定。
-local function restoreConfigFile(prevDisk, prevLastText)
+-- 寫入 config.json 失敗或 writeLive 失敗時，復原前先再讀確認磁碟仍是本次寫入內容或其截斷前綴才回寫；
+-- 外部已換入其他內容或讀不到（nil）時不覆蓋也不改 S.lastText，讓下輪 S.poll() 讀取新檔。
+local function restoreConfigFile(prevDisk, prevLastText, expected)
+    local before = S.readText(S.CONFIG)
+    if before ~= nil and before == prevDisk then return true end
+    if not isOwnOrPrefix(before, expected) then
+        if before ~= prevDisk or cacheFileExists(S.CONFIG) then
+            print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally or unreadable")
+        end
+        return false
+    end
     local fallback
     if prevDisk ~= nil then
         fallback = prevDisk .. "\n"
@@ -368,14 +383,18 @@ local function restoreConfigFile(prevDisk, prevLastText)
     end
     local cur = readBack
     if cur == nil then cur = S.readText(S.CONFIG) end
-    if cur ~= nil then S.lastText = cur end
+    if isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, normalizeText(fallback)) then
+        S.lastText = cur
+    else
+        S.lastText = prevLastText
+    end
     print(M.LOG .. "failed to restore previous " .. S.CONFIG)
     return false
 end
 
 -- 解析＋驗證＋套用一份設定檔文字。失敗時保留目前生效的設定（也不寫檔）。
 -- opts.write＝驗證通過後才寫入 config.json（面板套用、還原）；opts.user＝操作者（變更紀錄）。
--- 回 ok, errors（若 config.json 寫入失敗，第 3 個回傳值為 "save"）。
+-- 回 ok, errors（config.json 寫入失敗時第 3 個回傳值為 "save"；寫入前磁碟已變更時為 "conflict"）。
 function S.applyText(text, source, opts)
     opts = opts or {}
     local raw, perr = M.jsonDecode(text)
@@ -398,36 +417,42 @@ function S.applyText(text, source, opts)
     local unchanged = source == "boot" and changes ~= nil and #changes == 0
     -- 先完成純計算再寫檔與改表：M.build 失敗時不污染 S.cfg、不寫 config.json
     local built = M.build(S.base, cfg, S.info)
-    local prevDisk, prevLastText, wroteConfig
+    local prevDisk, prevLastText, expected, writtenReadBack, wroteConfig
     if opts.write then
         prevDisk = S.readText(S.CONFIG)
         if prevDisk == nil and cacheFileExists(S.CONFIG) then
             print(M.LOG .. "refused to overwrite unreadable " .. S.CONFIG)
             return false, { "cannot read " .. S.CONFIG }, "save"
         end
+        if prevDisk ~= nil and prevDisk ~= S.lastText then
+            print(M.LOG .. "refused to overwrite externally modified " .. S.CONFIG)
+            return false, { S.CONFIG .. " changed on disk" }, "conflict"
+        end
         prevLastText = S.lastText
+        expected = normalizeText(text)
         local okWrite, readBack = writeVerified(S.CONFIG, text)
         if not okWrite then
-            local curDisk = readBack
-            if curDisk == nil then curDisk = S.readText(S.CONFIG) end
-            -- 只有原檔實際被改動／截斷時才嘗試回寫（getFileWriter 回 nil 時原檔未被動到）
-            if curDisk ~= prevDisk then
-                restoreConfigFile(prevDisk, prevLastText)
+            -- writeVerified 已讀回外部非前綴內容時直接保留；其餘交由 restoreConfigFile 再讀確認
+            if readBack == nil or isOwnOrPrefix(readBack, expected) then
+                restoreConfigFile(prevDisk, prevLastText, expected)
+            else
+                print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally")
             end
             local saveErr = { "failed to write " .. S.CONFIG }
             print(M.LOG .. "config save failed (" .. source .. "): " .. S.CONFIG)
             return false, saveErr, "save"
         end
-        S.lastText = readBack -- 讀回值當輪詢基準（readLine 會吃掉結尾換行）
+        writtenReadBack = readBack -- 讀回值待 writeLive 成功後再當輪詢基準（readLine 會吃掉結尾換行）
         wroteConfig = true
     end
     local okLive, errLive = pcall(writeLive, built)
     if not okLive then
         if wroteConfig then
-            restoreConfigFile(prevDisk, prevLastText)
+            restoreConfigFile(prevDisk, prevLastText, expected)
         end
         error(errLive, 0)
     end
+    if wroteConfig then S.lastText = writtenReadBack end
     S.cfg = cfg
     if not unchanged then S.state.revision = S.state.revision + 1 end
     if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
@@ -498,53 +523,25 @@ local function addLowercaseAliases(dist)
 end
 
 -- ---------------------------------------------------------------- 開服與輪詢
-function S.init()
-    if S.base then return end
-    -- getFileReader 在檔案不存在及讀取失敗時都可能回 nil。不能因此用初始值蓋掉原檔。
-    local text = S.readText(S.CONFIG)
-    local stateText = S.readText(S.STATE)
-    local historyText = S.readText(S.HISTORY)
-    if (not text and cacheFileExists(S.CONFIG)) or (not stateText and cacheFileExists(S.STATE))
-        or (not historyText and cacheFileExists(S.HISTORY)) then
-        print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
-        S.nextPoll = getTimestampMs() + S.POLL_MS
-        return
-    end
-    addLowercaseAliases(VehicleZoneDistribution)
-    S.base = M.snapshot(VehicleZoneDistribution, function(name)
-        local s = ScriptManager.instance:getVehicle(name)
-        return s and s:getFullName() or nil
-    end)
-    for _, name in ipairs(M.sortedKeys(S.base.dropped)) do
-        print(M.LOG .. 'removed "' .. name .. '" from zone ' .. table.concat(S.base.dropped[name], ", ")
-            .. ": no vehicle has that name (the game would stop filling the parking lot whenever it picked it)")
-    end
-    local catalog = S.collectScripts()
-    local scripts = {}
-    for full in pairs(catalog) do scripts[full] = true end
-    S.state = loadState(stateText)
-    S.history = loadHistory(historyText)
-    for _, e in ipairs(S.history) do
-        local rev = tonumber(e.revision)
-        if rev and rev > S.state.revision then S.state.revision = rev end
-    end
-    S.info = { catalog = catalog, scripts = scripts, sourceOf = {}, isNew = markSeen(S.state, scripts, getTimestampMs()) }
-    for full, s in pairs(catalog) do S.info.sourceOf[full] = s.source end
-    S.cfg = M.defaultConfig()
+-- 同一張 VehicleZoneDistribution 只拍一次原始快照：開服套用若途中拋錯重試，不得重拍可能已被改動的 live 表。
+local bootBase, bootBaseDist
 
+local function applyBoot(text)
     local bootError
     if text == nil then
-        local ok, readBack = writeVerified(S.CONFIG, M.jsonEncode(S.cfg, true) .. "\n")
+        local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
+        local ok, readBack = writeVerified(S.CONFIG, defaultText)
         if ok then
             text = readBack
             print(M.LOG .. "created default " .. S.CONFIG)
         else
             bootError = "failed to create default " .. S.CONFIG
             print(M.LOG .. bootError)
-            text = readBack or S.readText(S.CONFIG)
+            local cur = readBack
+            if cur == nil then cur = S.readText(S.CONFIG) end
+            if isOwnOrPrefix(cur, normalizeText(defaultText)) then text = cur end
         end
     end
-    S.lastText = text
     if bootError or not S.applyText(text, "boot", nil) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
@@ -559,6 +556,54 @@ function S.init()
             for _, w in ipairs(warnings) do S.status.warnings[#S.status.warnings + 1] = w end
             S.saveStatus()
         end
+    end
+    S.lastText = text
+end
+
+function S.init()
+    if S.base then return end
+    S.nextPoll = getTimestampMs() + S.POLL_MS
+    -- getFileReader 在檔案不存在及讀取失敗時都可能回 nil。不能因此用初始值蓋掉原檔。
+    local text = S.readText(S.CONFIG)
+    local stateText = S.readText(S.STATE)
+    local historyText = S.readText(S.HISTORY)
+    if (not text and cacheFileExists(S.CONFIG)) or (not stateText and cacheFileExists(S.STATE))
+        or (not historyText and cacheFileExists(S.HISTORY)) then
+        print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
+        return
+    end
+    if bootBaseDist ~= VehicleZoneDistribution then bootBase = nil end
+    if not bootBase then
+        addLowercaseAliases(VehicleZoneDistribution)
+        bootBase = M.snapshot(VehicleZoneDistribution, function(name)
+            local s = ScriptManager.instance:getVehicle(name)
+            return s and s:getFullName() or nil
+        end)
+        bootBaseDist = VehicleZoneDistribution
+        for _, name in ipairs(M.sortedKeys(bootBase.dropped)) do
+            print(M.LOG .. 'removed "' .. name .. '" from zone ' .. table.concat(bootBase.dropped[name], ", ")
+                .. ": no vehicle has that name (the game would stop filling the parking lot whenever it picked it)")
+        end
+    end
+    local catalog = S.collectScripts()
+    local scripts = {}
+    for full in pairs(catalog) do scripts[full] = true end
+    S.state = loadState(stateText)
+    S.history = loadHistory(historyText)
+    for _, e in ipairs(S.history) do
+        local rev = tonumber(e.revision)
+        if rev and rev > S.state.revision then S.state.revision = rev end
+    end
+    S.info = { catalog = catalog, scripts = scripts, sourceOf = {}, isNew = markSeen(S.state, scripts, getTimestampMs()) }
+    for full, s in pairs(catalog) do S.info.sourceOf[full] = s.source end
+    S.cfg = M.defaultConfig()
+    S.lastText = nil
+    S.base = bootBase
+    local ok, err = pcall(applyBoot, text)
+    if not ok then
+        S.base = nil
+        S.lastText = nil
+        error(err, 0)
     end
     S.nextPoll = getTimestampMs() + S.POLL_MS
 end

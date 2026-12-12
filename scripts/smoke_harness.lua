@@ -323,7 +323,7 @@ do
     local snapS = { base = S.base, cfg = S.cfg, state = S.state, history = S.history, status = S.status,
         info = S.info, lastText = S.lastText, nextPoll = S.nextPoll, notify = S.notify }
     local snapResets, snapNow, snapAdmin = resets, nowMs, admin
-    local realWriter, realBuild, realReset, realPrint = getFileWriter, M.build, VehicleType.Reset, print
+    local realWriter, realReader, realBuild, realReset, realPrint = getFileWriter, getFileReader, M.build, VehicleType.Reset, print
 
     local function rateJson(r, tail)
         return M.jsonEncode({ schema = 1, zones = { parkingstall = { spawnRate = r } } }, true) .. (tail or "\n")
@@ -342,6 +342,13 @@ do
         if not ok then error(r1, 0) end
         return r1, r2, r3
     end
+    local function withReader(fn, body)
+        getFileReader = fn
+        local ok, r1, r2, r3 = pcall(body)
+        getFileReader = realReader
+        if not ok then error(r1, 0) end
+        return r1, r2, r3
+    end
     local function truncWriter(match, stub)
         return function(p, c, a)
             if match(p) then return { write = function() end, close = function() FS[p] = stub end } end
@@ -350,7 +357,7 @@ do
     end
     local function reboot() freshDistribution(); S.base = nil; fire("OnInitGlobalModData", false) end
     local function bootFresh(cfgText, writer)
-        getFileWriter, M.build, VehicleType.Reset, S.notify, admin = realWriter, realBuild, realReset, snapS.notify, true
+        getFileWriter, getFileReader, M.build, VehicleType.Reset, S.notify, admin = realWriter, realReader, realBuild, realReset, snapS.notify, true
         for k in pairs(FS) do FS[k] = nil end
         if cfgText ~= nil then FS[S.CONFIG] = cfgText end
         withWriter(writer or realWriter, reboot)
@@ -389,11 +396,12 @@ do
     check(okBad == false and kindBad == nil and okSyn == false and kindSyn == nil,
         "反例：驗證與語法錯誤不帶第 3 參數 'save'")
 
-    -- 2. PrintWriter 靜默截斷：可保全原檔 vs 無法回寫（半截壞檔與合法短 JSON '{}'）＋事後恢復
+    -- 2. PrintWriter 靜默截斷、無法回寫、外部原子換檔、讀回失敗、還原前換檔與寫入前競態
     local revT, resetsT, shortLen = S.state.revision, resets, #FS[S.CONFIG]
     local longText = M.jsonEncode({ schema = 1,
         vehicles = { ["Base.CarNormal"] = { multiplier = 1.5 }, ["Base.SmallCar"] = { multiplier = 0.5 }, ["MilPack.M35"] = { enabled = false } },
         zones = { parkingstall = { spawnRate = 70, chanceToSpawnKey = 80 } } }, true) .. "\n"
+    local longPrefix = string.sub(longText, 1, 14)
     local okT, _, kindT = withWriter(function(p, c, a)
         if p ~= S.CONFIG then return realWriter(p, c, a) end
         local buf = ""
@@ -405,12 +413,173 @@ do
     check(okT == false and kindT == "save" and S.state.revision == revT and resets == resetsT
         and VehicleZoneDistribution.parkingstall.spawnRate == 35 and rec and rec.zones.parkingstall.spawnRate == 35,
         "靜默截斷回 'save'、自動保全上個有效 config.json，輪詢不重套")
-    for _, stub in ipairs({ { '{\n  "zones": ', "半截壞 JSON" }, { "{}", "合法短 JSON {}" } }) do
+    do
+        local crlfText = string.gsub(longText, "\n", "\r\n")
+        local okCrlf, _, kindCrlf = withWriter(function(p, c, a)
+            if p ~= S.CONFIG then return realWriter(p, c, a) end
+            local buf = ""
+            return { write = function(_, s) buf = buf .. s end,
+                close = function() FS[p] = #buf > shortLen + 20 and string.sub(buf, 1, 15) or buf end }
+        end, function() return panelApply(crlfText) end)
+        local recCrlf = M.jsonDecode(FS[S.CONFIG] or "")
+        check(okCrlf == false and kindCrlf == "save" and recCrlf and recCrlf.zones.parkingstall.spawnRate == 35,
+            "CRLF 靜默截斷正規化換行後正確辨識為前綴並復原原檔")
+    end
+    for _, stub in ipairs({ { longPrefix, "半截前綴" }, { "", "截成空檔" } }) do
         local okF, _, kindF = withWriter(truncWriter(function(p) return p == S.CONFIG end, stub[1]), function() return panelApply(longText) end)
         advance(61000)
         check(okF == false and kindF == "save" and resets == resetsT and S.state.revision == revT
             and VehicleZoneDistribution.parkingstall.spawnRate == 35 and S.status.ok == true,
             "無法回寫（" .. stub[2] .. "）：回 'save'，輪詢不把截斷檔當新設定")
+    end
+    do
+        -- 寫入截斷後回寫原檔的 close() 期間外部原子換入有效完整 JSON：不覆蓋也不吞進 lastText
+        bootFresh(rateJson(35))
+        local extRestore = rateJson(64)
+        local calls = 0
+        local okRF, _, kindRF = withWriter(function(p, c, a)
+            if p ~= S.CONFIG then return realWriter(p, c, a) end
+            calls = calls + 1
+            local n = calls
+            return { write = function() end, close = function() FS[p] = n == 1 and longPrefix or extRestore end }
+        end, function() return panelApply(longText) end)
+        local revRF = S.state.revision
+        check(okRF == false and kindRF == "save" and calls == 2 and FS[S.CONFIG] == extRestore
+            and VehicleZoneDistribution.parkingstall.spawnRate == 35,
+            "退回失敗時外部換入有效 JSON：保留外部檔且當下未誤套")
+        advance(61000)
+        check(S.state.revision == revRF + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 64 and S.status.ok == true,
+            "退回失敗遇外部有效 JSON 不吞進 lastText，下輪 S.poll() 正常讀取套用")
+
+        -- writer.close 時外部原子換入另一份有效完整 JSON（涵蓋 '{}' 與完整設定）：禁止回寫且不吞進 lastText
+        for _, ext in ipairs({ { "{}", nil, "合法短 JSON {}" }, { rateJson(66), 66, "另一份完整設定" } }) do
+            bootFresh(rateJson(35))
+            local revW = S.state.revision
+            cfgWrites = 0
+            local okExt, _, kindExt = withWriter(function(p, c, a)
+                if p ~= S.CONFIG then return realWriter(p, c, a) end
+                cfgWrites = cfgWrites + 1
+                return { write = function() end, close = function() FS[p] = ext[1] end }
+            end, function() return panelApply(longText) end)
+            check(okExt == false and kindExt == "save" and cfgWrites == 1 and FS[S.CONFIG] == ext[1]
+                and S.state.revision == revW and VehicleZoneDistribution.parkingstall.spawnRate == 35,
+                "writer.close 時外部換入" .. ext[3] .. "：禁止回寫，外部內容保留")
+            advance(61000)
+            check(S.state.revision == revW + 1 and VehicleZoneDistribution.parkingstall.spawnRate == ext[2] and S.status.ok == true,
+                "writer.close 時外部換入" .. ext[3] .. "：不吞進 lastText，下輪 S.poll() 正常套用")
+        end
+
+        -- 寫完讀回失敗（nil）：絕不因 nil 猜測回寫，恢復可讀後下輪輪詢套用外部檔
+        bootFresh(rateJson(35))
+        local revNil, extNil, sawWrite = S.state.revision, rateJson(63), false
+        cfgWrites = 0
+        local okNilRead, _, kindNilRead = withReader(function(p, create)
+            if p == S.CONFIG and sawWrite then return nil end
+            return realReader(p, create)
+        end, function()
+            return withWriter(function(p, c, a)
+                if p ~= S.CONFIG then return realWriter(p, c, a) end
+                cfgWrites = cfgWrites + 1
+                return { write = function() end, close = function() sawWrite = true; FS[p] = extNil end }
+            end, function() return panelApply(longText) end)
+        end)
+        check(okNilRead == false and kindNilRead == "save" and cfgWrites == 1 and FS[S.CONFIG] == extNil
+            and S.state.revision == revNil and VehicleZoneDistribution.parkingstall.spawnRate == 35,
+            "寫後讀回 nil：不猜測回寫、不覆蓋磁碟")
+        advance(61000)
+        check(S.state.revision == revNil + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 63,
+            "寫後讀回 nil 恢復可讀後，下輪 S.poll() 正常讀取外部新檔")
+
+        -- 還原前換檔：寫入截斷後、進入還原前再讀確認之間被外部換成有效 JSON，放棄回寫並由下輪輪詢讀取
+        bootFresh(rateJson(35))
+        local revSwap, extSwap, wroteTrunc, postReads = S.state.revision, rateJson(67), false, 0
+        cfgWrites = 0
+        local okSwap, _, kindSwap = withReader(function(p, create)
+            local r = realReader(p, create)
+            if p == S.CONFIG and wroteTrunc then
+                postReads = postReads + 1
+                if postReads == 1 then FS[S.CONFIG] = extSwap end -- writeVerified 讀到截斷前綴後，外部立刻換檔
+            end
+            return r
+        end, function()
+            return withWriter(function(p, c, a)
+                if p ~= S.CONFIG then return realWriter(p, c, a) end
+                cfgWrites = cfgWrites + 1
+                return { write = function() end, close = function() wroteTrunc = true; FS[p] = longPrefix end }
+            end, function() return panelApply(longText) end)
+        end)
+        check(okSwap == false and kindSwap == "save" and postReads >= 2 and cfgWrites == 1 and FS[S.CONFIG] == extSwap
+            and S.state.revision == revSwap and VehicleZoneDistribution.parkingstall.spawnRate == 35,
+            "還原前換檔（寫入截斷）：再讀確認攔下回寫、保留外部檔")
+        advance(61000)
+        check(S.state.revision == revSwap + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 67,
+            "還原前換檔不吞進 lastText，下輪 S.poll() 正常套用")
+
+        -- 寫入前競態：prevDisk 與 S.lastText 不符（兩次讀檔間外部改變）拒寫回 'conflict'
+        bootFresh(rateJson(35))
+        local revRace, extRace = S.state.revision, rateJson(68)
+        FS[S.CONFIG] = extRace
+        cfgWrites = 0
+        local okRace, errsRace, kindRace = withWriter(countCfgWriter, function() return panelApply(rateJson(72)) end)
+        check(okRace == false and #errsRace >= 1 and kindRace == "conflict" and cfgWrites == 0 and FS[S.CONFIG] == extRace
+            and S.state.revision == revRace and VehicleZoneDistribution.parkingstall.spawnRate == 35,
+            "寫入前競態（prevDisk ~= lastText）：拒寫回 'conflict'、不寫檔且保留外部檔")
+        advance(61000)
+        check(S.state.revision == revRace + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 68,
+            "寫入前競態拒寫後不吞進 lastText，下輪 S.poll() 正常套用")
+
+        -- 先輪詢後換檔：命令層套用外部檔，請管理員確認新修訂。
+        bootFresh(rateJson(35))
+        local revNet, extNet, netReads = S.state.revision, rateJson(69), 0
+        local reply, refusal = M.ServerNet.reply
+        M.ServerNet.reply = function(p, cmd, a)
+            if cmd == "applyResult" then refusal = a end
+            reply(p, cmd, a)
+        end
+        cfgWrites = 0
+        withReader(function(p, create)
+            local r = realReader(p, create)
+            if p == S.CONFIG then
+                netReads = netReads + 1
+                if netReads == 1 then FS[S.CONFIG] = extNet end -- S.poll() 剛讀完原檔，立刻換檔
+            end
+            return r
+        end, function()
+            withWriter(countCfgWriter, function()
+                M.ServerNet.onClientCommand(M.NET_MODULE, "apply", ME,
+                    { base = revNet, config = { schema = 1, zones = { parkingstall = { spawnRate = 74 } } } })
+            end)
+        end)
+        M.ServerNet.reply = reply
+        check(refusal and refusal.stale and refusal.revision == revNet + 1 and cfgWrites == 0
+            and FS[S.CONFIG] == extNet and VehicleZoneDistribution.parkingstall.spawnRate == 69,
+            "兩次讀檔之間換檔：保留並套用外部設定，回覆新的修訂號")
+        advance(61000)
+        check(S.state.revision == revNet + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 69,
+            "剛處理的外部修訂不會在下次輪詢重複套用")
+
+        -- 缺檔／新建不誤判為 conflict；無檔期間外部新建檔仍受保護
+        bootFresh(rateJson(35))
+        FS[S.CONFIG] = nil -- 原檔被外部刪除，cacheFileExists 為 false、S.lastText 仍為舊值
+        local okDel, _, kindDel = panelApply(rateJson(56))
+        check(okDel == true and kindDel == nil and VehicleZoneDistribution.parkingstall.spawnRate == 56 and FS[S.CONFIG] ~= nil,
+            "缺檔（檔案已刪除）不誤判為 conflict，允許面板重建 config.json")
+
+        bootFresh(nil, function() return nil end) -- 開服拒寫，S.lastText == nil 且無檔
+        local okNew, _, kindNew = panelApply(rateJson(57))
+        check(okNew == true and kindNew == nil and VehicleZoneDistribution.parkingstall.spawnRate == 57 and FS[S.CONFIG] ~= nil,
+            "開服無檔新建不誤判為 conflict，允許面板建立 config.json")
+
+        bootFresh(nil, function() return nil end) -- S.lastText == nil，此時外部新建檔案
+        local extNew = rateJson(59)
+        FS[S.CONFIG] = extNew
+        cfgWrites = 0
+        local okExtNew, _, kindExtNew = withWriter(countCfgWriter, function() return panelApply(rateJson(73)) end)
+        check(okExtNew == false and kindExtNew == "conflict" and cfgWrites == 0 and FS[S.CONFIG] == extNew,
+            "開服無檔期間外部新建檔：拒寫回 'conflict' 保護外部檔")
+        advance(61000)
+        check(VehicleZoneDistribution.parkingstall.spawnRate == 59 and S.status.ok == true,
+            "外部新建檔受保護後，下輪 S.poll() 正常套用")
     end
     FS[S.CONFIG] = rateJson(48); advance(61000)
     check(VehicleZoneDistribution.parkingstall.spawnRate == 48 and S.status.ok == true, "外部修正後輪詢恢復套用")
@@ -456,6 +625,40 @@ do
         and VehicleZoneDistribution.parkingstall.spawnRate == rateE and S.state.revision == revE,
         "writeLive 途中拋錯（外部輪詢）：復原 live 且絕不覆寫外部檔")
 
+    -- writeLive 拋錯且還原前被外部換檔或讀不到（nil）：復原 live 但絕不覆寫磁碟，外部檔由下輪 S.poll() 套用
+    do
+        bootFresh(rateJson(44))
+        local revWL, extWL = S.state.revision, rateJson(65)
+        cfgWrites, failOnce = 0, true
+        VehicleType.Reset = function()
+            if failOnce then failOnce = false; FS[S.CONFIG] = extWL; error("boom-reset-swap") end
+            realReset()
+        end
+        local okWLSwap = pcall(withWriter, countCfgWriter, function() return panelApply(badLiveText) end)
+        VehicleType.Reset = realReset
+        check(not okWLSwap and cfgWrites == 1 and FS[S.CONFIG] == extWL
+            and VehicleZoneDistribution.parkingstall.spawnRate == 44 and S.state.revision == revWL,
+            "writeLive 途中外部換檔並拋錯：復原 live 但放棄回寫，保留外部檔")
+        advance(61000)
+        check(S.state.revision == revWL + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 65,
+            "writeLive 途中外部換檔不吞進 lastText，下輪 S.poll() 正常套用")
+
+        bootFresh(rateJson(44))
+        local revWLNil, hideOnRestore = S.state.revision, false
+        cfgWrites, failOnce = 0, true
+        VehicleType.Reset = function()
+            if failOnce then failOnce = false; hideOnRestore = true; error("boom-reset-nil") end
+            realReset()
+        end
+        local okWLNil = pcall(withReader, function(p, create)
+            if p == S.CONFIG and hideOnRestore then return nil end
+            return realReader(p, create)
+        end, function() return withWriter(countCfgWriter, function() return panelApply(badLiveText) end) end)
+        VehicleType.Reset = realReset
+        check(not okWLNil and cfgWrites == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 44 and S.state.revision == revWLNil,
+            "writeLive 拋錯且還原前讀回 nil：復原 live 但不猜測回寫")
+    end
+
     bootFresh(rateJson(52))
     local reader = getFileReader
     local diskBefore = FS[S.CONFIG]
@@ -480,12 +683,13 @@ do
             "檔案恢復可讀後重試初始化且不多一個修訂")
     end
 
-    -- 5. S.init 寫預設失敗不印成功且不誤套殘檔；開服不覆寫使用者外部壞檔
+    -- 5. S.init 寫預設失敗不印成功且不誤套殘檔；寫預設期間外部換入有效檔不吞進 lastText；開服不覆寫使用者外部壞檔
+    local defPrefix = string.sub(M.jsonEncode(M.defaultConfig(), true), 1, 14)
     for _, m in ipairs({
         { "拒寫", function() return nil end },
-        { "靜默截斷", truncWriter(function(p) return p == S.CONFIG end, '{"schema":') },
+        { "靜默截斷", truncWriter(function(p) return p == S.CONFIG end, defPrefix) },
         { "寫入拋錯留殘檔", function(p, c, a)
-            if p == S.CONFIG then return { write = function() FS[p] = '{"partial":'; error("io") end, close = function() end } end
+            if p == S.CONFIG then return { write = function() FS[p] = defPrefix; error("io") end, close = function() end } end
             return realWriter(p, c, a)
         end },
     }) do
@@ -498,9 +702,84 @@ do
             and S.nextPoll ~= nil and live("parkingstall")["Base.CarNormal"].spawnChance == 20 and resets == rNow,
             "S.init 寫預設失敗（" .. m[1] .. "）：不印 created default、不記成功修訂且輪詢不誤套殘檔")
     end
+    do
+        local extBoot = rateJson(61)
+        bootFresh(nil, truncWriter(function(p) return p == S.CONFIG end, extBoot))
+        check(S.state.revision == 0 and FS[S.CONFIG] == extBoot and S.lastText == nil,
+            "S.init 寫預設期間外部換入有效 JSON：保留外部檔且不吞進 lastText")
+        advance(61000)
+        check(S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 61 and S.status.ok == true,
+            "S.init 寫預設遇外部換檔後，下輪 S.poll() 正常套用")
+    end
     local userBroken = "{ broken // user external"
     cfgWrites = 0; bootFresh(userBroken, countCfgWriter)
     check(cfgWrites == 0 and FS[S.CONFIG] == userBroken, "開服遇使用者外部壞檔絕不覆寫")
+
+    -- S.init 途中 M.build／writeLive 拋 Lua 例外：預先排程可重試、不記失敗檔為 lastText、重試不重拍已改動的 live 表
+    do
+        local function prepBoot(cfgText)
+            getFileWriter, getFileReader, M.build, VehicleType.Reset, S.notify, admin = realWriter, realReader, realBuild, realReset, snapS.notify, true
+            for k in pairs(FS) do FS[k] = nil end
+            FS[S.CONFIG] = cfgText
+            freshDistribution()
+            S.base, S.lastText, S.nextPoll = nil, nil, nil
+        end
+
+        prepBoot(rateJson(50))
+        M.build = function() error("boom-boot-build") end
+        local okInitBuild = pcall(fire, "OnInitGlobalModData", false)
+        M.build = realBuild
+        check(not okInitBuild and S.base == nil and S.nextPoll ~= nil and S.lastText == nil,
+            "S.init 中 M.build 拋錯：已排程重試、未發布 S.base 且不把失敗檔記為 lastText")
+        advance(61000)
+        local revAfterBuild = S.state.revision
+        advance(61000)
+        check(S.base ~= nil and revAfterBuild == 1 and S.state.revision == 1
+            and VehicleZoneDistribution.parkingstall.spawnRate == 50 and S.status.ok == true,
+            "S.init 中 M.build 拋錯後，下輪 tick 自動重試恢復且不再重套")
+
+        prepBoot(rateJson(53))
+        local failBootLive = true
+        VehicleType.Reset = function()
+            if failBootLive then failBootLive = false; error("boom-boot-reset") end
+            realReset()
+        end
+        local okInitLive = pcall(fire, "OnInitGlobalModData", false)
+        VehicleType.Reset = realReset
+        check(not okInitLive and S.base == nil and S.nextPoll ~= nil and S.lastText == nil,
+            "S.init 中 writeLive 拋錯：已排程重試且不把失敗檔記為 lastText")
+        -- 模擬失敗後 live 表留有改動；重試必須沿用原快照，不得重拍髒 live 表
+        VehicleZoneDistribution.parkingstall.vehicles["Base.CarNormal"].spawnChance = 999
+        VehicleZoneDistribution.parkingstall.spawnRate = 88
+        advance(61000)
+        check(S.base ~= nil and S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 53
+            and live("parkingstall")["Base.CarNormal"].spawnChance == 20 and S.status.ok == true,
+            "S.init 中 writeLive 拋錯後重試恢復，沿用原始快照而非髒 live 表")
+        FS[S.CONFIG] = "{}\n"
+        advance(61000)
+        check(VehicleZoneDistribution.parkingstall.spawnRate == nil
+            and live("parkingstall")["Base.CarNormal"].spawnChance == 20,
+            "改回空設定後還原真正的原始權重與參數（確認未重拍已改動的 live 表）")
+
+        prepBoot("{ broken")
+        failBootLive = true
+        VehicleType.Reset = function()
+            if failBootLive then failBootLive = false; error("boom-boot-fallback") end
+            realReset()
+        end
+        local okInitBad = pcall(fire, "OnInitGlobalModData", false)
+        VehicleType.Reset = realReset
+        check(not okInitBad and S.base == nil and S.nextPoll ~= nil and S.lastText == nil,
+            "S.init 壞檔 fallback 拋錯：已排程重試且不把壞檔提前記為 lastText")
+        advance(61000)
+        check(S.base ~= nil and S.status.ok == false and FS[S.CONFIG] == "{ broken"
+            and live("parkingstall")["Base.CarNormal"].spawnChance == 20,
+            "S.init 壞檔 fallback 拋錯後重試完成原始分布啟動且不覆寫壞檔")
+        FS[S.CONFIG] = rateJson(54)
+        advance(61000)
+        check(S.status.ok == true and VehicleZoneDistribution.parkingstall.spawnRate == 54,
+            "壞檔開服恢復後，外部修好設定可由輪詢套用")
+    end
 
     -- 6. 備份／副檔失敗、無 slot 歷史重載、S.readBackup 缺值與權限邊界
     bootFresh(rateJson(20))
@@ -553,6 +832,21 @@ do
     reboot()
     check(S.state.revision >= maxRev, "state.json 落後 history.json 時重開服修訂號不倒退")
 
+    -- 歷史最後一筆 revision 不等於 state.revision 時，重開服即使設定與舊歷史備份相同也不去重
+    do
+        bootFresh(rateJson(20))
+        local okH = withWriter(function(p, c, a)
+            return p ~= S.HISTORY and realWriter(p, c, a) or nil
+        end, function() return panelApply(rateJson(55)) end)
+        -- 此時磁碟 state.json 為 rev 2，history.json 最後一筆仍為 rev 1（備份內容 rate=20）
+        FS[S.CONFIG] = rateJson(20)
+        reboot()
+        local lastH = S.history[#S.history]
+        check(okH == true and S.state.revision == 3 and lastH and lastH.revision == 3 and lastH.source == "boot"
+            and lastH.changes == nil and VehicleZoneDistribution.parkingstall.spawnRate == 20,
+            "歷史最後 revision 不等於 state 時，重開服即使內容與舊歷史備份相同仍不去重")
+    end
+
     local revPerm, ratePerm = S.state.revision, VehicleZoneDistribution.parkingstall.spawnRate
     cfgWrites, admin = 0, false
     withWriter(countCfgWriter, function()
@@ -563,7 +857,7 @@ do
         "非管理員送 apply／restore 被拒且完全不觸發寫檔")
 
     -- 還原進入前的完整環境
-    getFileWriter, M.build, VehicleType.Reset, print = realWriter, realBuild, realReset, realPrint
+    getFileWriter, getFileReader, M.build, VehicleType.Reset, print = realWriter, realReader, realBuild, realReset, realPrint
     for k in pairs(FS) do FS[k] = nil end
     for k, v in pairs(snapFS) do FS[k] = v end
     S.base, S.cfg, S.state, S.history, S.status = snapS.base, snapS.cfg, snapS.state, snapS.history, snapS.status
@@ -688,6 +982,62 @@ do
     Cl.spawn("Base.CarNormal", 0)
     N.handlers.spawn = spawn
     check(events.spawnResult and not events.spawnResult.ok and not events.applyResult, "生成指令失敗不冒充套用回覆")
+    Cl.off(listen)
+    Cl.discard()
+end
+
+print("情境十一之三：大型快照、失聯和遲到的寫入結果")
+do
+    local data, packets, send = Cl.data, {}, sendServerCommand
+    local oldStatus, oldSend = S.status, Cl.send
+    local notice = string.rep("abc", 12000)
+    S.status = { warnings = { notice }, ok = true, revision = S.state.revision }
+    sendServerCommand = function(p, module, cmd, args)
+        assert(M.fitsCommand(args))
+        if cmd == "part" then packets[#packets + 1] = args else send(p, module, cmd, args) end
+    end
+    Cl.request()
+    S.status, sendServerCommand = oldStatus, send
+    check(#packets > 1 and Cl.loading and Cl.data == data, "單一字串超過 short：拆成多包，收齊前不換資料")
+    for i = #packets, 2, -1 do Cl.handlers.part(packets[i]); Cl.handlers.part(packets[i]) end
+    check(Cl.loading and Cl.data == data, "大型快照的末片先到與重複不會提早完成")
+    Cl.handlers.part(packets[1])
+    check(not Cl.loading and Cl.data.status.warnings[1] == notice, "大字串逐片重組後沒有截斷")
+    local events = {}
+    local function listen(ev, a) events[ev] = a end
+    Cl.on(listen)
+    Cl.send = function() end
+    Cl.request()
+    advance(30001)
+    Cl.checkTimeout()
+    check(events.loadFailed and not Cl.loading and Cl.data.status.warnings[1] == notice, "快照缺批次逾時，保留可用的舊資料")
+    local isClient0, writes, rev = isClient, 0, S.state.revision
+    isClient = function() return true end
+    Cl.send = function(cmd) if cmd == "apply" then writes = writes + 1 end end
+    local vehicles = {}
+    for i = 1, 30000 do vehicles["ExampleVehiclePack.SampleCar" .. i] = i end
+    Cl.draft.zones.parkingstall = { weights = vehicles }
+    Cl.apply(nil)
+    check(not Cl.applying and writes == 0 and events.applyResult.reason == "size"
+        and Cl.draft.zones.parkingstall.weights["ExampleVehiclePack.SampleCar30000"] == 30000, "大型多人草稿不送出超過緩衝區的命令且保留內容")
+    isClient = isClient0
+    Cl.discard()
+    Cl.setParam("parkingstall", "spawnRate", 23)
+    Cl.apply(nil)
+    local first = Cl.applying.sync
+    Cl.send = oldSend
+    advance(30001)
+    Cl.checkTimeout()
+    check(not Cl.applying and writes == 1 and events.applyResult.reason == "timeout" and Cl.data.revision == rev
+        and Cl.paramOf("parkingstall", "spawnRate") == 23 and Cl.hasChanges(), "逾時查詢現況，不重送寫入，不丟草稿")
+    Cl.send = function() end
+    Cl.apply(nil)
+    local second = Cl.applying.sync
+    Cl.handlers.applyResult({ ok = false, sync = first, reason = "command" })
+    Cl.handlers.denied({ cmd = "apply", sync = first })
+    check(Cl.applying and Cl.applying.sync == second and events.applyResult.reason == "timeout", "舊封包不能結束下一次套用")
+    Cl.handlers.denied({ cmd = "apply", sync = second })
+    Cl.send = oldSend
     Cl.off(listen)
     Cl.discard()
 end
@@ -1106,6 +1456,47 @@ do
         "套用途中放棄、新快照先到：沒再編輯的草稿換成新快照")
     Cl.handlers.applyResult({ ok = false, stale = true, revision = extM })
     check(#Cl.changes() == 0 and Cl.stale == nil, "之後到的套用被拒回覆不留變更、不提示過期")
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 18)
+    Cl.handlers.applyResult = function(a) held = a end
+    Cl.apply(nil)
+    Cl.handlers.applyResult = arOrig
+    local newest = externalEdit(17)
+    Cl.discard()
+    Cl.setParam("police", "spawnRate", 21)
+    arOrig(held)
+    check(Cl.draftBase == newest and not Cl.stale and Cl.paramOf("police", "spawnRate") == 21
+        and #Cl.changes() == 1, "新快照上已重新編輯，後到的舊成功回覆不能把基準推回去")
+    Cl.discard()
+    do
+        local car = "MilPack.M35"
+        local saveNew = S.info.isNew[car]
+        S.info.isNew[car] = true
+        Cl.request()
+        Cl.setNewVehicles("disable")
+        Cl.setEnabled(car, true)
+        Cl.apply(nil)
+        -- 備份停用新車且不含單車覆寫。
+        local file = M.copy(Cl.data.config)
+        file.vehicles[car] = nil
+        writeConfig(file)
+        advance(61000)
+        local target = S.state.revision
+        Cl.setNewVehicles("keep")
+        Cl.setEnabled(car, false)
+        Cl.apply(nil)
+        Cl.handlers.applyResult = function(a) held = a end
+        Cl.restore(target)
+        Cl.handlers.applyResult = arOrig
+        Cl.setEnabled(car, true)
+        arOrig(held)
+        check(Cl.draft.newVehicles == "disable" and Cl.isEnabled(car) and #Cl.changes() == 1
+            and Cl.changes()[1].b == true, "還原途中重新啟用新車，跨到預設停用政策後仍保留啟用意圖")
+        S.info.isNew[car] = saveNew
+        Cl.discard()
+        Cl.setNewVehicles("keep")
+        Cl.setEnabled(car, false)
+        Cl.apply(nil)
+    end
     -- 兩次重新載入的回覆反序：較舊的整份快照晚到時丟掉，資料不退回舊修訂
     local dropped = false
     Cl.on(function(ev) if ev == "loadDropped" then dropped = true end end)
@@ -1139,9 +1530,20 @@ do
         local polCars = {}
         for full in pairs(Cl.effective().police.vehicles) do polCars[#polCars + 1] = full end
         for _, full in ipairs(polCars) do Cl.setWeight("police", full, 0) end
+        local effEmpty = Cl.effective()
         check(Cl.spawnsNothing("parkingstall") and Cl.spawnEstimateState("parkingstall") == "none",
             "全部特殊區清空時，明寫特殊車機率的空區仍算真無車（狀態 none）")
+        check(effEmpty.parkingstall.params.chanceToSpawnSpecial == 0 and effEmpty.parkingstall.implied.chanceToSpawnSpecial == 0
+            and Cl.draft.zones.parkingstall.chanceToSpawnSpecial == 5,
+            "全部特殊區清空時，空普通區明寫特殊車機率生效值與 implied 皆壓 0，草稿原值 5 保留")
+        check(effEmpty.business.params.chanceToSpawnSpecial == 0 and effEmpty.business.implied.chanceToSpawnSpecial == 0
+            and effEmpty.business.params.spawnRate == 8,
+            "全部特殊區清空時，有車普通區未明寫的預設特殊車機率也壓 0，不影響其他參數")
         Cl.resetZoneWeights("police", polCars)
+        local effRestored = Cl.effective()
+        check(effRestored.parkingstall.params.chanceToSpawnSpecial == 5 and Cl.spawnEstimateState("parkingstall") == "redirect"
+            and effRestored.business.params.chanceToSpawnSpecial == nil,
+            "特殊區恢復有車後，保留的明寫改抽與普通區原預設皆自動恢復")
     end
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 0.5)
     check(Cl.spawnsNothing("parkingstall") and Cl.spawnEstimateState("parkingstall") == "none",
@@ -1318,7 +1720,9 @@ S.base = nil
 fire("OnInitGlobalModData", false)
 local hOff = readJson(DIR .. "history.json")
 local eOff = hOff[#hOff]
-check(S.state.revision == revB + 1 and eOff.revision == revB + 1 and eOff.source == "boot" and #hOff == histN + 1, "開服發現檔案改過就記成新修訂")
+check(S.state.revision == revB + 1 and eOff.revision == revB + 1 and eOff.source == "boot"
+    and #hOff == math.min(histN + 1, S.HISTORY_MAX) and hOff[#hOff - 1].revision == revB,
+    "開服發現檔案改過就記成新修訂，紀錄已滿也保留最近兩版")
 local sawOff = false
 for _, c in ipairs(eOff.changes or {}) do
     if c.k == "param" and c.z == "luxuryDealership" and c.p == "chanceToSpawnKey" and c.b == 42 then sawOff = true end
@@ -1462,6 +1866,66 @@ check(next(live("parkingstall")) == nil and pol.chanceToSpawnNormal == 0 and Veh
 writeConfig({ zones = { parkingstall = emptyStall, police = { chanceToSpawnNormal = 30 } } })
 advance(61000)
 check(pol.chanceToSpawnNormal == 30 and noBadWeights(), "管理員明確設定的參數照用")
+do
+    local emptyPol = { weights = { ["Base.CarNormal"] = 0, ["Base.PickUpTruck"] = 0 } }
+    local emptySwat = { weights = { ["Base.CarNormal"] = 0 } }
+    -- 部分特殊區清空（SwatOnly 仍有車）：有池時保留既定行為，不壓普通區預設、允許空普通區明寫改抽
+    writeConfig({ zones = {
+        police = emptyPol,
+        parkingstall = { weights = emptyStall.weights, chanceToSpawnSpecial = 15 },
+    } })
+    advance(61000)
+    check(VehicleZoneDistribution.business.chanceToSpawnSpecial == nil
+        and VehicleZoneDistribution.parkingstall.chanceToSpawnSpecial == 15,
+        "仍有可用特殊區時，普通區不壓 0 且空普通區明寫改抽特殊區照用")
+    -- 全部特殊區皆無可用車：所有普通區（預設與明寫）及清空成普通區的原特殊區皆強制壓 0，保留原設定與無關參數
+    local allSpecialEmptyCfg = { zones = {
+        police = { weights = emptyPol.weights, chanceToSpawnSpecial = 9 },
+        SwatOnly = emptySwat,
+        parkingstall = { weights = emptyStall.weights, chanceToSpawnSpecial = 15, chanceToSpawnBurnt = 12 },
+        business = { chanceToSpawnSpecial = 25, spawnRate = 22 },
+    } }
+    writeConfig(allSpecialEmptyCfg)
+    advance(61000)
+    local diskAll = readJson(DIR .. "config.json")
+    check(pol.specialCar == false and VehicleZoneDistribution.SwatOnly.specialCar == false,
+        "全部特殊區清空後生效表已無任何 specialCar 區")
+    check(VehicleZoneDistribution.luxuryDealership.chanceToSpawnSpecial == 0
+        and VehicleZoneDistribution.business.chanceToSpawnSpecial == 0
+        and VehicleZoneDistribution.parkingstall.chanceToSpawnSpecial == 0
+        and pol.chanceToSpawnSpecial == 0,
+        "全部特殊區無可用車時，預設與明寫的 chanceToSpawnSpecial（含清空的原特殊區）一律壓 0 避開空池 NPE")
+    check(VehicleZoneDistribution.business.spawnRate == 22
+        and VehicleZoneDistribution.parkingstall.chanceToSpawnBurnt == 12,
+        "無特殊池只壓 chanceToSpawnSpecial，其他無關參數照用不鎖死")
+    check(S.cfg.zones.business.params.chanceToSpawnSpecial == 25
+        and S.cfg.zones.parkingstall.params.chanceToSpawnSpecial == 15
+        and S.cfg.zones.police.params.chanceToSpawnSpecial == 9
+        and diskAll.zones.business.chanceToSpawnSpecial == 25,
+        "強制壓 0 不竄改使用者原始設定（S.cfg 與 config.json 保留原值）")
+    -- 恢復其中一個特殊區（SwatOnly 有車，police 仍空）：預設與保留的明寫值一起恢復
+    writeConfig({ zones = {
+        police = { weights = emptyPol.weights, chanceToSpawnSpecial = 9 },
+        parkingstall = { weights = emptyStall.weights, chanceToSpawnSpecial = 15, chanceToSpawnBurnt = 12 },
+        business = { chanceToSpawnSpecial = 25, spawnRate = 22 },
+    } })
+    advance(61000)
+    check(VehicleZoneDistribution.SwatOnly.specialCar == true
+        and VehicleZoneDistribution.luxuryDealership.chanceToSpawnSpecial == nil
+        and VehicleZoneDistribution.business.chanceToSpawnSpecial == 25
+        and VehicleZoneDistribution.parkingstall.chanceToSpawnSpecial == 15
+        and pol.chanceToSpawnSpecial == 9 and noBadWeights(),
+        "任一特殊區恢復有車後，預設與明寫的 chanceToSpawnSpecial 立即恢復")
+    -- 經全局停用車種把全部特殊區清光也一樣壓 0，重啟後恢復
+    writeConfig({ vehicles = { ["Base.CarNormal"] = { enabled = false }, ["Base.PickUpTruck"] = { enabled = false } } })
+    advance(61000)
+    check(pol.specialCar == false and VehicleZoneDistribution.SwatOnly.specialCar == false
+        and VehicleZoneDistribution.business.chanceToSpawnSpecial == 0 and VehicleZoneDistribution.business.spawnRate == 8,
+        "經全域停用車種清空所有特殊區時，有車普通區也自動壓 0")
+    -- 還原為本情境原結尾狀態，讓後續情境二十三不受影響
+    writeConfig({ zones = { parkingstall = emptyStall, police = { chanceToSpawnNormal = 30 } } })
+    advance(61000)
+end
 
 print("情境二十三：面板顯示實際會套用的參數（整區停用時特殊車、燒毀車是 0）")
 Cl.request()
@@ -1477,6 +1941,29 @@ check(Cl.draft.zones.police.chanceToSpawnSpecial == 5 and Cl.paramOf("police", "
 Cl.setParam("police", "chanceToSpawnSpecial", 0)
 check(Cl.draft.zones.police.chanceToSpawnSpecial == nil, "拉回實際會套用的 0 就移除覆寫，不留多餘的變更")
 Cl.discard()
+do
+    Cl.batch(function()
+        for s in pairs(Cl.data.base.zones.police.vehicles) do Cl.setWeight("police", s, 0) end
+        for s in pairs(Cl.data.base.zones.SwatOnly.vehicles) do Cl.setWeight("SwatOnly", s, 0) end
+    end)
+    check(Cl.paramOf("business", "chanceToSpawnSpecial") == 0 and Cl.paramOf("business", "spawnRate") == 8,
+        "所有特殊區清空時，未明寫的有車普通區透過 implied 顯示 0，無關參數維持原值")
+    Cl.setParam("business", "chanceToSpawnSpecial", 15)
+    check(Cl.draft.zones.business.chanceToSpawnSpecial == 15 and Cl.paramOf("business", "chanceToSpawnSpecial") == 0
+        and Cl.effective().business.specialLocked and Cl.effective().business.params.chanceToSpawnSpecial == 0,
+        "無特殊池時明寫 chanceToSpawnSpecial：草稿保留原值 15，生效表仍壓為 0")
+    Cl.setParam("business", "chanceToSpawnSpecial", 0)
+    check(Cl.draft.zones.business.chanceToSpawnSpecial == nil,
+        "無特殊池時把普通區特殊車機率拉回 0（等於 implied）即移除覆寫")
+    Cl.setParam("business", "chanceToSpawnSpecial", 15)
+    Cl.resetZoneWeights("SwatOnly", { "Base.CarNormal" })
+    check(not Cl.effective().business.specialLocked and Cl.paramOf("business", "chanceToSpawnSpecial") == 15
+        and Cl.effective().business.params.chanceToSpawnSpecial == 15
+        and Cl.paramOf("luxuryDealership", "chanceToSpawnSpecial") == 5
+        and Cl.effective().luxuryDealership.params.chanceToSpawnSpecial == nil,
+        "恢復特殊區後，保留的明寫值 15 與未明寫普通區預設 5 皆恢復生效")
+    Cl.discard()
+end
 
 print("情境二十四：補車設定（預設關閉、範圍檢查、只寫和預設不同的值）")
 local rctx = { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts }

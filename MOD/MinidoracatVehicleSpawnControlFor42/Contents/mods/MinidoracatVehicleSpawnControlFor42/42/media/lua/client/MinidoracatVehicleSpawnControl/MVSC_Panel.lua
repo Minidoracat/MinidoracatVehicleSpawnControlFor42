@@ -268,7 +268,9 @@ function Sync:onPolicyChange(value)
     if C.draft then C.setNewVehicles(value) end
 end
 
-function Sync:onReload() C.request() end
+function Sync:onReload()
+    if not (C.applying or C.loading) then C.request() end
+end
 
 function Sync:openVehicle(full)
     local p = self.panel or MVSC_Panel.instance
@@ -276,6 +278,7 @@ function Sync:openVehicle(full)
 end
 
 function Sync:prerender()
+    self.reloadBtn:setUsable(not (C.applying or C.loading))
     W.card(self, 0, 0, self.L.leftW, self.height)
     W.card(self, self.R.x, 0, self.R.w, self.height)
 end
@@ -653,6 +656,10 @@ function Hist:onRestore()
                 if C.stale and not C.loading then C.request() end
                 return
             end
+            if C.loading or C.applying then
+                self.panel:say(T("RestoreBusy", nil, nil, nil, nil), 8000, true)
+                return
+            end
             C.restore(e.revision)
         end })
 end
@@ -908,6 +915,7 @@ end
 -- 生成到身邊失敗的原因（N.handlers.spawn、R.spawnNear）→ 翻譯鍵；其餘（unknown、rejected）用 SpawnFailed
 local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling",
     denied = "SpawnDenied", command = "CommandFailed" }
+local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "ApplyTimeout" }
 
 function P:onEvent(event, args)
     if event == "loaded" then
@@ -959,10 +967,11 @@ function P:onEvent(event, args)
             end
         elseif not args.ok then
             if self.review then self.review:onCancel() end
-            local msg = args.reason and T(args.reason == "save" and "SaveFailed" or "CommandFailed", nil, nil, nil, nil)
+            local msg = args.reason and T(APPLY_TEXT[args.reason] or "CommandFailed", nil, nil, nil, nil)
             W.dialog({ title = T(msg and "Title" or "ApplyFailed", nil, nil, nil, nil), message = msg or "", lines = args.errors, cancel = false })
         else
             if self.review then self.review:onCancel() end
+            self:onEvent("loaded", nil)
             self:say(T("Applied", tostring(args.revision), nil, nil, nil), 6000, false)
         end
     elseif event == "denied" or event == "loadFailed" then
@@ -972,9 +981,6 @@ function P:onEvent(event, args)
             if self.review then self.review:onCancel() end
             if not C.data then
                 self.loadError = key
-            elseif args.cmd == "hello" then
-                -- 寫入已成功但補載失敗時，頁面仍須顯示回覆帶回的設定和紀錄。
-                self:onEvent("loaded", nil)
             end
         end
         self:say(T(key, nil, nil, nil, nil), 8000, true)
@@ -1032,6 +1038,7 @@ end
 
 function P:prerender()
     MVSC_Window.prerender(self)
+    C.checkTimeout()
     self:updateSyncBadge()
     local n = #C.changes()
     if self._barN ~= n then self:layoutBar(n) end

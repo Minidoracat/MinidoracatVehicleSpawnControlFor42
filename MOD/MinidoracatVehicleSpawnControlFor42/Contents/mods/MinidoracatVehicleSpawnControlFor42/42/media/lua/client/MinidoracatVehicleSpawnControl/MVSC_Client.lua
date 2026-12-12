@@ -37,10 +37,16 @@ local function emit(event, args)
     for _, fn in ipairs(C.listeners) do fn(event, args) end
 end
 
-function C.request()
+local function pending()
     requestId = requestId + 1
-    C.loading = { sync = requestId, zones = {}, vehicles = {}, zoneCount = 0, vehicleCount = 0 }
-    C.send("hello", { sync = requestId })
+    return { sync = requestId, deadline = getTimestampMs() + 30000 }
+end
+
+function C.request()
+    local load = pending()
+    load.zones, load.vehicles, load.zoneCount, load.vehicleCount = {}, {}, 0, 0
+    C.loading = load
+    C.send("hello", { sync = load.sync })
 end
 
 -- ---------------------------------------------------------------- 快照組裝
@@ -147,18 +153,41 @@ local function accept(args)
     end
     -- M.revert 寫的是差異的第一個值；反向比對可一併重播刪除和 false。
     local draft = M.copy(C.data.config)
-    for _, change in ipairs(M.changes(C.draft, editStart)) do M.revert(draft, change) end
+    for _, change in ipairs(M.changes(C.draft, editStart)) do
+        -- 政策先於車款重播。「重新啟用」在 keep 可省略，換成 disable 後可能需要明寫。
+        if change.k == "vehicle" and change.p == "enabled" and change.a == nil and change.b == false
+            and draft.newVehicles == "disable" and C.data.info.isNew[change.s] and M.enabled(C.draft, C.data.info, change.s) then
+            change.a = true
+        end
+        M.revert(draft, change)
+    end
     C.draft = draft
     C.version = C.version + 1
-    C.draftBase = C.hasChanges() and args.revision or C.data.revision
+    C.draftBase = C.hasChanges() and math.max(C.draftBase, args.revision) or C.data.revision
 end
 
 C.handlers = {
+    part = function(args)
+        local req = args.cmd == "applyResult" and C.applying or C.loading
+        if not req or req.sync ~= args.sync then return end
+        req.parts = req.parts or {}
+        local batch = req.parts[args.batch] or { count = 0 }
+        req.parts[args.batch] = batch
+        if batch[args.index] then return end
+        batch[args.index] = args.text
+        batch.count = batch.count + 1
+        if args.last then batch.total = args.index end
+        if batch.total ~= batch.count then return end
+        local data = M.jsonDecode(table.concat(batch))
+        req.parts[args.batch] = nil
+        if data then C.handlers[args.cmd](data) end
+    end,
     begin = function(args) receive("begin", args) end,
     zones = function(args) receive("zones", args) end,
     vehicles = function(args) receive("vehicles", args) end,
     done = function(args) receive("done", args) end,
     applyResult = function(args)
+        if args.sync and (not C.applying or args.sync ~= C.applying.sync) then return end
         if args.ok then
             if not C.applying then return end
             accept(args)
@@ -167,7 +196,7 @@ C.handlers = {
         if args.stale then seen(args.revision) end
         syncStale()
         emit("applyResult", args)
-        if args.ok then C.request() end
+        if args.ok or (not args.stale and C.stale and not C.loading) then C.request() end
     end,
     changed = function(args)
         if not C.data then
@@ -194,7 +223,10 @@ C.handlers = {
     end,
     denied = function(args)
         if args.cmd == "hello" and not endLoad(args) then return end
-        if args.cmd == "apply" or args.cmd == "restore" then C.applying, editStart = nil, nil end
+        if args.cmd == "apply" or args.cmd == "restore" then
+            if args.sync and (not C.applying or args.sync ~= C.applying.sync) then return end
+            C.applying, editStart = nil, nil
+        end
         emit("denied", args)
     end,
     spawnResult = function(args) emit("spawnResult", args) end,
@@ -206,6 +238,19 @@ function C.onServerCommand(module, command, args)
     if fn then fn(args or {}) end
 end
 Events.OnServerCommand.Add(C.onServerCommand)
+
+-- 寫入可能已生效，逾時只能查現況，不能重送。舊回覆由 sync 擋下。
+function C.checkTimeout()
+    if not (C.applying or C.loading) then return end
+    local now = getTimestampMs()
+    if C.applying and now >= C.applying.deadline then
+        C.applying, editStart = nil, nil
+        emit("applyResult", { ok = false, reason = "timeout" })
+        C.request()
+    elseif C.loading and now >= C.loading.deadline then
+        C.handlers.loadFailed({ cmd = "hello", sync = C.loading.sync })
+    end
+end
 
 -- 目前生效的修訂是怎麼來、何時套用的（回傳 source, at）。開服時設定沒變不會新增修訂，status 記的是較晚那次
 -- 開服檢查，所以先從變更紀錄找這個修訂；找不到（紀錄被截掉）才退回 status
@@ -265,16 +310,22 @@ end
 -- seen：確認覆寫時使用者看過的伺服器修訂號；nil（或非數字）時送 draftBase
 function C.apply(seen)
     if not (C.data and C.draft) or C.applying or C.loading then return end
+    local req = pending()
+    local args = { base = tonumber(seen) or C.draftBase, sync = req.sync, config = C.draft }
+    if isClient() and not M.fitsCommand(args) then
+        emit("applyResult", { ok = false, reason = "size" })
+        return
+    end
     editStart = M.copy(C.draft)
-    C.applying = true
-    C.send("apply", { base = tonumber(seen) or C.draftBase, config = editStart })
+    C.applying = req
+    C.send("apply", args)
 end
 
 function C.restore(revision)
     if not C.data or C.applying or C.loading or C.stale or C.hasChanges() then return end
     editStart = C.data.config
-    C.applying = true
-    C.send("restore", { revision = revision, base = C.data.revision })
+    C.applying = pending()
+    C.send("restore", { revision = revision, base = C.data.revision, sync = C.applying.sync })
 end
 
 -- 生成到身邊另要 ManipulateVehicle（同原版 /addvehicle）；按鈕停用只是方便，伺服器 N.canSpawn 每次重查
@@ -298,14 +349,6 @@ local function hasVehicles(eff, key)
     return false
 end
 
--- 生效表裡是否還有任何非空的特殊車區（VehicleType.specialVehicles；靠伺服器傳回的 base.zones[z].special 由 M.build 算出）
-local function hasAnySpecial(eff)
-    for _, z in pairs(eff) do
-        if z.special == true then return true end
-    end
-    return false
-end
-
 -- 草稿生效後這區的估算狀態：
 --   "normal"   = 自身清單有車，可照 M.stallChance 估算
 --   "none"     = 清單空，且不會改抽到任何有車的區（一定一台都不生，估算顯示 0%）
@@ -321,7 +364,7 @@ function C.spawnEstimateState(zone)
         return "redirect"
     end
     if burnt >= 100 then return "none" end
-    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 and hasAnySpecial(eff) then
+    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 then
         return "redirect"
     end
     return "none"
@@ -497,11 +540,13 @@ function C.weightOf(zone, script)
     return orig and orig.spawnChance or 0
 end
 
--- 面板顯示的參數＝實際會套用的值：草稿有寫用草稿，否則用 impliedParam
+-- 生效值可能暫時蓋過草稿，例如特殊車清單全空。
 function C.paramOf(zone, param)
-    local z = C.draft.zones[zone]
-    if z and z[param] ~= nil then return z[param] end
-    return impliedParam(zone, param)
+    local eff = C.effective()
+    local z = eff and eff[zone]
+    local v = z and z.params[param]
+    if v == nil then return M.PARAM_DEFAULTS[param] end
+    return v
 end
 
 -- 原本（沒有任何覆寫）時某車在某區的占比 0–1；每份快照算一次

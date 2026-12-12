@@ -370,7 +370,7 @@ function Review:syncButtons()
     self.backBtn:setY(L.btnY)
     self.backBtn:setWidth(backW)
 
-    local busy = C.applying == true
+    local busy = C.applying ~= nil
     local loading = C.loading ~= nil
     self.applyBtn:setUsable(n > 0 and C.data ~= nil and not busy and not loading)
     self.backBtn:setUsable(not busy)

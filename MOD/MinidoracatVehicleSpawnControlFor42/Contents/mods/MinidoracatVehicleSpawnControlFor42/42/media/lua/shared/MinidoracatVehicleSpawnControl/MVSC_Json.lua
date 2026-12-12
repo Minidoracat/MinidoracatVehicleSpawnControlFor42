@@ -88,6 +88,30 @@ function M.jsonEncode(value, pretty)
     return encode(value, pretty and "  " or nil, 0)
 end
 
+-- TableNetworkUtils：每值一個型別位元組，表頭 4、數字 8、字串長度為有號 short。
+-- Kahlua 的 # 是 UTF-16 單元數，每單元最多 3 個 UTF-8 位元組。
+local function remaining(value, budget)
+    local kind = type(value)
+    if kind == "number" then return budget - 9 end
+    if kind == "boolean" then return budget - 2 end
+    if kind == "string" then
+        local bytes = #value
+        if string.find(value, "[^\1-\127]") then bytes = bytes * 3 end
+        if bytes > 32767 then return -1 end
+        return budget - bytes - 3
+    end
+    budget = budget - 5
+    for k, v in pairs(value) do
+        budget = remaining(v, remaining(k, budget))
+        if budget < 0 then break end
+    end
+    return budget
+end
+
+function M.fitsCommand(args)
+    return remaining(args, 990000) >= 0 -- UdpConnection 的 1,000,000 bytes 留出封包頭及指令名
+end
+
 -- ---------------------------------------------------------------- decode
 -- 成功回 value；失敗回 nil, 訊息（含行號，給管理員直接定位）。null 解成 M.JSON_NULL，鍵不遺失。
 M.JSON_NULL = setmetatable({}, { __tostring = function() return "null" end })

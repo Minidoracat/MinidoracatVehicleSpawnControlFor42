@@ -571,12 +571,20 @@ function Tab:isSpawnRateFixed(zone)
 end
 
 function Tab:isParamLocked(zone, key)
+    if key == "chanceToSpawnSpecial" then
+        local eff = C.effective()
+        return eff and eff[zone] and eff[zone].specialLocked == true
+    end
     return key == "spawnRate" and self:isSpawnRateFixed(zone)
+end
+
+local function lockedHint(key)
+    return T(key == "spawnRate" and "ZoneTrafficRateFixedTip" or "ParamSpecialEmpty", nil, nil, nil, nil)
 end
 
 function Tab:syncParamLocks()
     for i, p in ipairs(Tab.PARAMS) do
-        if p.key == "spawnRate" then
+        if p.key == "spawnRate" or p.key == "chanceToSpawnSpecial" then
             local locked = self.zone ~= nil and self:isParamLocked(self.zone, p.key)
             local sl = self.sliders and self.sliders[i]
             if sl then
@@ -590,8 +598,10 @@ function Tab:syncParamLocks()
                     btn:setUsable(want)
                     btn.pressed = false -- 停用期間按下、切回一般區才放開時不誤觸發
                 end
-                btn.hint = locked and T("ZoneTrafficRateFixedTip", nil, nil, nil, nil)
-                    or T(p.label, nil, nil, nil, nil)
+                if btn.locked ~= locked then
+                    btn.locked = locked
+                    btn.hint = locked and lockedHint(p.key) or T(p.label, nil, nil, nil, nil)
+                end
             end
         end
     end
@@ -623,8 +633,6 @@ function Tab:onZone(item)
     self.vehQuery = ""
     self.paramTips = {}
     self.estTip = nil
-    self.lockedSliderRect = nil
-    self.lockedSliderTip = nil
     if self.vehSearch and self.vehSearch.entry then self.vehSearch.entry:setText("") end
     self:rebuildTable()
 end
@@ -895,9 +903,6 @@ function Tab:collectTip(mx, my)
     if self.titleRect and inside(self.titleRect, mx, my) and self.titleTip then return self.titleTip end
     if self.estRect and inside(self.estRect, mx, my) and self.estTip then return self.estTip end
     if self.noteRect and inside(self.noteRect, mx, my) and self.noteTip then return self.noteTip end
-    if self.lockedSliderRect and inside(self.lockedSliderRect, mx, my) and self.lockedSliderTip then
-        return self.lockedSliderTip
-    end
     for i, r in pairs(self.paramRects) do
         if r and inside(r, mx, my) and self.paramTips[i] then return self.paramTips[i] end
     end
@@ -929,8 +934,8 @@ function Tab:prerender()
         for i, p in ipairs(Tab.PARAMS) do
             local btn = self.paramBtns[i]
             if btn and btn:isVisible() then
-                if self:isParamLocked(self.zone, p.key) then
-                    btn:setTitle("-")
+                if btn.locked then
+                    btn:setTitle(p.key == "spawnRate" and "-" or "0%")
                 else
                     local v = C.paramOf(self.zone, p.key)
                     btn:setTitle(v ~= nil and (U.num(v * p.scale) .. "%") or "-")
@@ -985,8 +990,6 @@ function Tab:drawSpawnSettings(ix, tm, FH)
     end
     self.paramRects = {}
     self.paramTips = {}
-    self.lockedSliderRect = nil
-    self.lockedSliderTip = nil
     local fixedRate = self:isSpawnRateFixed(self.zone)
     for i, p in ipairs(Tab.PARAMS) do
         local cell = self.paramCells[i]
@@ -995,14 +998,11 @@ function Tab:drawSpawnSettings(ix, tm, FH)
             local vx = gx + cw - self.paramValW
             local textY = gy + math.floor((self.valH - FH) / 2)
             local label = T(p.label, nil, nil, nil, nil)
-            if p.key == "spawnRate" and fixedRate then
+            if self.paramBtns[i].locked then
                 local availLbl = math.max(0, vx - 6 - gx)
                 U.text(self, U.fit(label, availLbl, UIFont.Small), gx, textY, "textFaint", UIFont.Small)
-                local tip = T("ZoneTrafficRateFixedTip", nil, nil, nil, nil)
-                self.paramRects[i] = { x = gx, y = gy, w = math.max(0, vx - 2 - gx), h = self.valH }
-                self.paramTips[i] = tip
-                self.lockedSliderRect = { x = gx, y = gy + self.valH, w = cw, h = math.max(0, self.paramRowH - self.valH) }
-                self.lockedSliderTip = tip
+                self.paramRects[i] = { x = gx, y = gy, w = cw, h = self.paramRowH }
+                self.paramTips[i] = self.paramBtns[i].hint
             else
                 local draftV = C.paramOf(self.zone, p.key)
                 local curV = C.currentParam(self.zone, p.key)
