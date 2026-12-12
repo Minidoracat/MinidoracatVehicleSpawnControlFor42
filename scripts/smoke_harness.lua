@@ -543,6 +543,8 @@ do
             local old, n = S.state.revision, #S.history
             FS[S.CONFIG] = nil
             local ok = applyWithoutReadback(realWriter)
+            check(hasWarn(S.CONFIG) and #readJson(S.STATUS).warnings == 1,
+                "設定無法讀回時，輪詢核對前狀態檔已記錄待復原警告")
             withReader(function(p, create)
                 if p == S.CONFIG and FS[p] ~= rateJson(70) then return nil end
                 return realReader(p, create)
@@ -551,6 +553,18 @@ do
             check(not ok and S.state.revision == old and #S.history == n and S.lastText == S.readText(S.CONFIG)
                 and M.jsonDecode(S.lastText).zones.parkingstall.spawnRate == 35,
                 "缺檔時用生效設定復原，即使回寫後再度讀不到，也不能把自己的復原當成新修訂")
+            check(not hasWarn(S.CONFIG) and #readJson(S.STATUS).warnings == 0,
+                "延後核對確認已復原後，清除狀態檔的待復原警告")
+        end
+        do
+            bootFresh(rateJson(35))
+            S.status.warnings[1] = "untouched"
+            applyWithoutReadback(realWriter)
+            FS[S.CONFIG] = rateJson(35)
+            advance(61000)
+            local warnings = readJson(S.STATUS).warnings
+            check(#warnings == 1 and warnings[1] == "untouched",
+                "核對時服主已恢復原檔：清掉待復原提示而不動其他警告")
         end
 
         local cut = truncWriter(function() return true end, rateJson(70):sub(1, 17))
@@ -821,6 +835,27 @@ do
         FS[S.CONFIG] = defPrefix
         advance(61000)
         check(rejectedAtBoot(), "初次建立失敗後檔案已換過，舊片段不能再由面板覆寫")
+        local function delayedInitialRead()
+            bootFresh(nil, function(p, c, a)
+                if p ~= S.CONFIG then return realWriter(p, c, a) end
+                return { write = function() FS[p] = defPrefix end, close = function()
+                    getFileReader = function(path, create)
+                        if path ~= S.CONFIG then return realReader(path, create) end
+                        return nil
+                    end
+                end }
+            end)
+            getFileReader = realReader
+        end
+        delayedInitialRead()
+        advance(61000)
+        check(panelApply(rateJson(54)) and VehicleZoneDistribution.parkingstall.spawnRate == 54,
+            "初建片段一度讀不到：下次輪詢核對後允許重新儲存")
+        delayedInitialRead()
+        FS[S.CONFIG] = rateJson(47)
+        advance(61000)
+        check(S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 47,
+            "初建暫不可讀期間換入外部設定，恢復後照常套用")
     end
     bootFresh(userBroken, function() return nil end)
     S.saveStatus()
@@ -1640,6 +1675,19 @@ do
         arOrig(held)
         check(Cl.draft.newVehicles == "keep" and Cl.isEnabled(car) and not Cl.hasChanges(),
             "還原至預設啟用時，途中啟用的新車不應留下多餘的覆寫")
+        local explicit = M.copy(Cl.data.config)
+        explicit.vehicles[car] = { enabled = true }
+        writeConfig(explicit)
+        advance(61000)
+        local keepEnabled = S.state.revision
+        Cl.restore(target)
+        Cl.handlers.applyResult = function(a) held = a end
+        Cl.restore(keepEnabled)
+        Cl.handlers.applyResult = arOrig
+        Cl.setEnabled(car, true)
+        arOrig(held)
+        check(Cl.draft.newVehicles == "keep" and Cl.draft.vehicles[car] and Cl.draft.vehicles[car].enabled == true
+            and not Cl.hasChanges(), "還原目標明寫了啟用新車，途中啟用不能反向刪除這項例外")
         S.info.isNew[car] = saveNew
         Cl.discard()
         Cl.setNewVehicles("keep")

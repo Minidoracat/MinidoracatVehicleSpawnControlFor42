@@ -155,14 +155,11 @@ local function accept(args)
     -- M.revert 寫的是差異的第一個值；反向比對可一併重播刪除和 false。
     local draft = M.copy(C.data.config)
     for _, change in ipairs(M.changes(C.draft, editStart)) do
-        -- 政策先於車款重播。啟用新車只有在預設停用時才需要明寫。
-        if change.k == "vehicle" and change.p == "enabled" and C.data.info.isNew[change.s] then
-            if draft.newVehicles ~= "disable" and change.a == true then
-                change.a = nil
-            elseif draft.newVehicles == "disable" and change.a == nil and change.b == false
-                and M.enabled(C.draft, C.data.info, change.s) then
-                change.a = true
-            end
+        -- 政策先於車款重播。保留備份明寫的例外，只有預設停用才需要新加例外。
+        if change.k == "vehicle" and change.p == "enabled" and C.data.info.isNew[change.s]
+            and (change.a == true or (change.b == false and M.enabled(C.draft, C.data.info, change.s))) then
+            local target = draft.vehicles[change.s]
+            change.a = (draft.newVehicles == "disable" or (target and target.enabled == true)) and true or nil
         end
         M.revert(draft, change)
     end

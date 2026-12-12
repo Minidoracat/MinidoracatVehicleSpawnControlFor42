@@ -360,14 +360,34 @@ end
 -- 寫入 config.json 失敗或 writeLive 失敗時，復原前先再讀確認磁碟仍是本次寫入內容或其截斷前綴才回寫；
 -- 無法確認歸屬時先隔離；恢復可讀後不可把被拒的整份寫入當成服主的新修訂。
 local pendingRestore
+local recoveryWarning = "could not verify recovery of " .. S.CONFIG .. "; check the file before restarting"
+local function setRecoveryWarning(needed)
+    local warnings = S.status.warnings
+    for i, w in ipairs(warnings) do
+        if w == recoveryWarning then
+            if not needed then table.remove(warnings, i) end
+            S.saveStatus()
+            return
+        end
+    end
+    if needed then
+        warnings[#warnings + 1] = recoveryWarning
+        S.saveStatus()
+    end
+end
+
 local function restoreConfigFile(prevDisk, prevLastText, expected)
     local before = S.readText(S.CONFIG)
     if before == nil then
         pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected }
         print(M.LOG .. "cannot read " .. S.CONFIG .. " for recovery; will check on next poll")
+        setRecoveryWarning(true)
         return false
     end
-    if before == prevDisk then return true end
+    if before == prevDisk then
+        setRecoveryWarning(false)
+        return true
+    end
     if not isOwnOrPrefix(before, expected) then
         print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally")
         return false
@@ -379,29 +399,23 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
         fallback = M.jsonEncode(M.toRaw(S.cfg), true) .. "\n"
     end
     local restored, readBack = writeVerified(S.CONFIG, fallback)
-    if restored then
-        if prevDisk ~= nil then S.lastText = prevLastText else S.lastText = readBack end
+    local cur = readBack or S.readText(S.CONFIG)
+    local original = prevDisk or normalizeText(fallback)
+    if restored or cur == original then
+        S.lastText = cur
+        setRecoveryWarning(false)
         print(M.LOG .. "restored previous " .. S.CONFIG)
         return true
     end
-    local cur = readBack
-    if cur == nil then cur = S.readText(S.CONFIG) end
     if cur == nil then
-        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected, fallback = normalizeText(fallback) }
-    elseif isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, normalizeText(fallback)) then
+        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected, fallback = original }
+    elseif isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, original) then
         S.lastText = cur
     else
         S.lastText = prevLastText
     end
-    local warning = "failed to restore previous " .. S.CONFIG .. "; verify the file before restarting"
-    print(M.LOG .. warning)
-    local warnings = S.status.warnings
-    local found = false
-    for _, w in ipairs(warnings) do
-        if w == warning then found = true; break end
-    end
-    if not found then warnings[#warnings + 1] = warning end
-    S.saveStatus()
+    print(M.LOG .. "failed to restore previous " .. S.CONFIG)
+    setRecoveryWarning(true)
     return false
 end
 
@@ -564,7 +578,12 @@ local function applyBoot(text)
             print(M.LOG .. bootError)
             if reason ~= "open" then
                 local cur = readBack or S.readText(S.CONFIG)
-                if isOwnOrPrefix(cur, normalizeText(defaultText)) then text = cur end
+                local expected = normalizeText(defaultText)
+                if cur == nil then
+                    pendingRestore = { creating = true, expected = expected }
+                elseif isOwnOrPrefix(cur, expected) then
+                    text = cur
+                end
             end
         end
     end
@@ -641,12 +660,17 @@ function S.poll()
     if pendingRestore then
         local old = pendingRestore
         pendingRestore = nil
-        if text == old.fallback then
+        if text == old.disk or text == old.fallback then
             S.lastText = text
+            setRecoveryWarning(false)
             return
         end
         if isOwnOrPrefix(text, old.expected) then
-            restoreConfigFile(old.disk, old.lastText, old.expected)
+            if old.creating then
+                S.lastText = text
+            else
+                restoreConfigFile(old.disk, old.lastText, old.expected)
+            end
             return
         end
     end
