@@ -41,10 +41,8 @@ end
 
 local function jsonNumber(n)
     if n ~= n or n == math.huge or n == -math.huge then return "null" end
-    if n == math.floor(n) and math.abs(n) < 1e15 then return string.format("%.0f", n) end
-    local s = string.format("%.6f", n)
-    s = string.gsub(s, "0+$", "")
-    return s
+    -- KahluaUtil.numberToString 用 Double.toString；限制六位小數反而會把小權重寫成非法的「0.」。
+    return tostring(n)
 end
 
 local function isArray(t)

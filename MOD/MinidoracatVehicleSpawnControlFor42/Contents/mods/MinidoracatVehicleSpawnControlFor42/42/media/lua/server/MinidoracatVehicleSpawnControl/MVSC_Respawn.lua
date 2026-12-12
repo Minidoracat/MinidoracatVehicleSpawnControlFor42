@@ -591,7 +591,7 @@ function R.report(now)
     for _, k in ipairs(old) do R.justPlaced[k] = nil end
     if S.status then
         S.status.respawn = R.summary(now)
-        S.writeText(S.STATUS, M.jsonEncode(S.status, true) .. "\n")
+        S.saveStatus()
     end
 end
 

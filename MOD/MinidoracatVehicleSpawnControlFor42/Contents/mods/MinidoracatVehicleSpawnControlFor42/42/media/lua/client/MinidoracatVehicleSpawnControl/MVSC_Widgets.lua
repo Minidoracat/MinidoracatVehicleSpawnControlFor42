@@ -172,8 +172,8 @@ end
 
 -- 停用時取消按住中的按壓：原版放開時才檢查 enable（ISButton.lua:42-53），停用期間按下、恢復後放開仍會觸發
 function Button:setUsable(on)
+    if not on or not self.enable then self.pressed = false end
     self.enable = on
-    if not on then self.pressed = false end
 end
 
 -- ---------------------------------------------------------------- 分頁列
@@ -288,6 +288,7 @@ end
 
 -- 不能叫 update：ISUIElement:update() 每幀由引擎無參數呼叫（E2E panel-mp 實踩，每幀報錯）
 function Slider:dragTo(x)
+    if self.disabled then return end
     local v = self:valueAt(x)
     if v ~= self.value then
         self.value = v
@@ -295,13 +296,21 @@ function Slider:dragTo(x)
     end
 end
 
-function Slider:onMouseDown(x) self.dragInside = true; self:dragTo(x); return true end
+function Slider:onMouseDown(x)
+    self.dragInside = not self.disabled
+    if self.dragInside then self:dragTo(x) end
+    return true
+end
 function Slider:onMouseMove() if self.dragInside then self:dragTo(self:getMouseX()) end return true end
 function Slider:onMouseMoveOutside() if self.dragInside then self:dragTo(self:getMouseX()) end return true end
 function Slider:onMouseUp() self.dragInside = false; return true end
 function Slider:onMouseUpOutside() self.dragInside = false; return true end
 
 function Slider:render()
+    if self.disabled then
+        self:drawRect(6, math.floor(self.height / 2) - 2, self.width - 12, 4, 0.08, 1, 1, 1)
+        return
+    end
     local ratio = (self.value - self.min) / math.max(0.0001, self.max - self.min)
     local a = U.COL.accent
     local colors = { track = { r = 1, g = 1, b = 1, a = 0.12 }, fill = { r = a.r, g = a.g, b = a.b, a = 1 },
@@ -535,6 +544,12 @@ end
 MVSC_Dialog = ISPanel:derive("MVSC_Dialog")
 local Dialog = MVSC_Dialog
 
+-- 這些視窗直接掛在 UIManager，不是面板的子元件。
+local popups = {}
+function W.closePopups()
+    for popup in pairs(popups) do popup:dismiss("panel") end
+end
+
 -- opts = { title, message, lines = {...}, input = "預設值", confirm = "按鈕字", danger = bool, cancel = "按鈕字"|false, onConfirm = fn(value) }
 -- 依字級縮放；清單型對話框加寬到最長一行（上限螢幕寬減 80），大字級時才不會每行被截斷
 function W.dialog(opts)
@@ -558,6 +573,7 @@ function W.dialog(opts)
     d.opts, d.msgLines, d.msgY, d.bw = opts, lines, msgY, bw
     d.backgroundColor = { r = 0, g = 0, b = 0, a = 0 }
     d.moveWithMouse = true
+    popups[d] = true
     d:initialise()
     d:addToUIManager()
     d:setAlwaysOnTop(true)
@@ -592,13 +608,21 @@ function Dialog:createChildren()
     self.listY = self.msgY + #self.msgLines * (fh + 4)
 end
 
-function Dialog:onConfirm()
-    local v = self.entry and self.entry:getText() or nil
+function Dialog:dismiss()
+    if not popups[self] then return end
+    popups[self] = nil
+    if self.entry and self.entry:isFocused() then self.entry:unfocus() end
     self:removeFromUIManager()
+end
+
+function Dialog:onConfirm()
+    if not popups[self] then return end
+    local v = self.entry and self.entry:getText() or nil
+    self:dismiss()
     if self.opts.onConfirm then self.opts.onConfirm(v) end
 end
 
-function Dialog:onCancel() self:removeFromUIManager() end
+function Dialog:onCancel() self:dismiss() end
 
 function Dialog:prerender()
     U.fill(self, 0, 0, self.width, self.height, { r = 0.09, g = 0.09, b = 0.10, a = 0.98 })
@@ -703,6 +727,7 @@ function W.picker(x, y, groups, target, onPick, ...)
     p.onClose = opts and opts.onClose or nil
     p.query = ""
     p.background = false
+    popups[p] = true
     p:initialise()
     p:addToUIManager()
     p:setAlwaysOnTop(true)
@@ -745,6 +770,8 @@ end
 
 function Picker:dismiss(...)
     local reason = ...
+    if not popups[self] then return end
+    popups[self] = nil
     -- 移除 UI 不會釋放文字焦點（Esc 關閉不經過滑鼠的 UnfocusActiveTextEntryBox），否則遊戲按鍵仍被已移除的搜尋框攔走
     if self.search and self.search.entry and self.search.entry:isFocused() then self.search.entry:unfocus() end
     self:removeFromUIManager()
@@ -756,7 +783,7 @@ function Picker:dismiss(...)
 end
 
 function Picker:onRow(r)
-    if r.header then return end
+    if not popups[self] or r.header then return end
     self:dismiss("pick")
     if self.onPick then self.onPick(self.target, r.value) end
 end

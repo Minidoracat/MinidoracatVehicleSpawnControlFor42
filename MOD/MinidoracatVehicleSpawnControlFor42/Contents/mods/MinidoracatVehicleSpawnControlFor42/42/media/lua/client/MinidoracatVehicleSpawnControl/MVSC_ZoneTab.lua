@@ -26,12 +26,23 @@ Tab.PARAMS = {
     { key = "chanceToPartDamage", label = "ParamPartDamage", max = 100, step = 1, scale = 1 },
 }
 
--- Traffic（引擎固定 80%）與 Story 組不顯示「每車位估計」；Parking／Quality／Service／Mod 組顯示
-local NO_ESTIMATE_ZONES = {}
+-- Story 組（故事事件／燒毀清單）不顯示「每車位估計」；若 MOD 把故事區與一般停車區併成同表則不隱藏。
+-- 塞車區改由 M.isSpawnRateIgnored 依大小寫、別名與 specialCar 統一判斷。
+local STORY_ZONES = {}
 for _, g in ipairs(U.ZONE_GROUPS) do
-    if g.id == "Traffic" or g.id == "Story" then
-        for _, z in ipairs(g.zones) do NO_ESTIMATE_ZONES[z] = true end
+    if g.id == "Story" then
+        for _, z in ipairs(g.zones) do STORY_ZONES[string.lower(z)] = true end
     end
+end
+
+local function isStoryOnlyZone(name, baseZone)
+    if type(name) ~= "string" or not STORY_ZONES[string.lower(name)] then return false end
+    if type(baseZone) == "table" then
+        for _, alias in ipairs(baseZone.aliases or {}) do
+            if type(alias) ~= "string" or not STORY_ZONES[string.lower(alias)] then return false end
+        end
+    end
+    return true
 end
 
 local function inside(r, x, y)
@@ -395,6 +406,8 @@ function Tab:layoutAll()
     W.placeList(self.table, m.tableY, math.max(m.rowH * 2, m.tableH))
     if rowHChanged and C.data and self.zone then
         self:rebuildTable()
+    elseif C.data and self.zone then
+        self:syncParamLocks()
     end
 end
 
@@ -552,9 +565,42 @@ function Tab:rowTip(full)
     }, " <LINE> ")
 end
 
+function Tab:isSpawnRateFixed(zone)
+    local bz = C.data and C.data.base and C.data.base.zones[zone]
+    return M.isSpawnRateIgnored(zone, bz)
+end
+
+function Tab:isParamLocked(zone, key)
+    return key == "spawnRate" and self:isSpawnRateFixed(zone)
+end
+
+function Tab:syncParamLocks()
+    for i, p in ipairs(Tab.PARAMS) do
+        if p.key == "spawnRate" then
+            local locked = self.zone ~= nil and self:isParamLocked(self.zone, p.key)
+            local sl = self.sliders and self.sliders[i]
+            if sl then
+                sl.disabled = locked
+                if locked then sl.dragInside = false end
+            end
+            local btn = self.paramBtns and self.paramBtns[i]
+            if btn then
+                local want = not locked
+                if btn.enable ~= want then
+                    btn:setUsable(want)
+                    btn.pressed = false -- 停用期間按下、切回一般區才放開時不誤觸發
+                end
+                btn.hint = locked and T("ZoneTrafficRateFixedTip", nil, nil, nil, nil)
+                    or T(p.label, nil, nil, nil, nil)
+            end
+        end
+    end
+end
+
 -- 拖曳中的滑桿不回寫（不然會跟滑鼠搶值）
 function Tab:syncSliders()
     if not self.zone then return end
+    self:syncParamLocks()
     for i, p in ipairs(Tab.PARAMS) do
         local s = self.sliders[i]
         if s and not s.dragInside then s:setValue((C.paramOf(self.zone, p.key) or 0) * p.scale) end
@@ -575,6 +621,10 @@ function Tab:onZone(item)
     self.zone = item.zone
     self.sel:clear()
     self.vehQuery = ""
+    self.paramTips = {}
+    self.estTip = nil
+    self.lockedSliderRect = nil
+    self.lockedSliderTip = nil
     if self.vehSearch and self.vehSearch.entry then self.vehSearch.entry:setText("") end
     self:rebuildTable()
 end
@@ -587,8 +637,9 @@ local function paramValue(p, shown)
 end
 
 function Tab:onParam(value, slider)
-    if not self.zone then return end
+    if not (self.zone and slider and slider.param) then return end
     local p = slider.param
+    if self:isParamLocked(self.zone, p.key) then return end
     C.setParam(self.zone, p.key, paramValue(p, value))
 end
 
@@ -596,6 +647,7 @@ function Tab:onEditParam(button)
     if not (self.zone and button and button.param) then return end
     local p = button.param
     local zone = self.zone
+    if self:isParamLocked(zone, p.key) then return end
     local cur = (C.paramOf(zone, p.key) or 0) * p.scale
     local init = U.numInput(cur)
     W.dialog({
@@ -604,6 +656,7 @@ function Tab:onEditParam(button)
         input = init,
         confirm = T("Ok", nil, nil, nil, nil),
         onConfirm = function(text)
+            if self:isParamLocked(zone, p.key) then return end
             if text == init then return end -- 沒改就不寫（設定檔明寫的值照留）
             local n = tonumber(text)
             if not n then return end
@@ -842,6 +895,9 @@ function Tab:collectTip(mx, my)
     if self.titleRect and inside(self.titleRect, mx, my) and self.titleTip then return self.titleTip end
     if self.estRect and inside(self.estRect, mx, my) and self.estTip then return self.estTip end
     if self.noteRect and inside(self.noteRect, mx, my) and self.noteTip then return self.noteTip end
+    if self.lockedSliderRect and inside(self.lockedSliderRect, mx, my) and self.lockedSliderTip then
+        return self.lockedSliderTip
+    end
     for i, r in pairs(self.paramRects) do
         if r and inside(r, mx, my) and self.paramTips[i] then return self.paramTips[i] end
     end
@@ -869,11 +925,16 @@ function Tab:prerender()
     self.addVehBtn:setUsable(hasMoreCars)
 
     if C.data and self.zone then
+        self:syncParamLocks()
         for i, p in ipairs(Tab.PARAMS) do
             local btn = self.paramBtns[i]
             if btn and btn:isVisible() then
-                local v = C.paramOf(self.zone, p.key)
-                btn:setTitle(v ~= nil and (U.num(v * p.scale) .. "%") or "-")
+                if self:isParamLocked(self.zone, p.key) then
+                    btn:setTitle("-")
+                else
+                    local v = C.paramOf(self.zone, p.key)
+                    btn:setTitle(v ~= nil and (U.num(v * p.scale) .. "%") or "-")
+                end
             end
         end
     end
@@ -924,6 +985,9 @@ function Tab:drawSpawnSettings(ix, tm, FH)
     end
     self.paramRects = {}
     self.paramTips = {}
+    self.lockedSliderRect = nil
+    self.lockedSliderTip = nil
+    local fixedRate = self:isSpawnRateFixed(self.zone)
     for i, p in ipairs(Tab.PARAMS) do
         local cell = self.paramCells[i]
         if cell and cell.visible then
@@ -931,43 +995,67 @@ function Tab:drawSpawnSettings(ix, tm, FH)
             local vx = gx + cw - self.paramValW
             local textY = gy + math.floor((self.valH - FH) / 2)
             local label = T(p.label, nil, nil, nil, nil)
-            local draftV = C.paramOf(self.zone, p.key)
-            local curV = C.currentParam(self.zone, p.key)
-            local changed = draftV ~= nil and curV ~= nil and math.abs(draftV - curV) > 1e-6
-            local origText = changed and T("ShareBase", U.num(curV * p.scale) .. "%", nil, nil, nil) or nil
-            local origW = origText and tm:MeasureStringX(UIFont.Small, origText) or 0
-            local lblRight = vx - 6
-            local drewOrig = false
-            if origText and (lblRight - origW - 6 - gx) >= 32 then
-                U.textRight(self, origText, lblRight, textY, "textFaint", UIFont.Small)
-                lblRight = lblRight - origW - 6
-                drewOrig = true
-            end
-            local availLbl = math.max(0, lblRight - gx)
-            local fitLbl = U.fit(label, availLbl, UIFont.Small)
-            U.text(self, fitLbl, gx, textY, "textMuted", UIFont.Small)
-            self.paramRects[i] = { x = gx, y = gy, w = math.max(0, vx - 2 - gx), h = self.valH }
-            if fitLbl ~= label or (changed and not drewOrig) then
-                local curStr = curV ~= nil and (U.num(curV * p.scale) .. "%") or "-"
-                local drfStr = draftV ~= nil and (U.num(draftV * p.scale) .. "%") or "-"
-                self.paramTips[i] = changed and (label .. ": " .. curStr .. " -> " .. drfStr) or (label .. ": " .. drfStr)
+            if p.key == "spawnRate" and fixedRate then
+                local availLbl = math.max(0, vx - 6 - gx)
+                U.text(self, U.fit(label, availLbl, UIFont.Small), gx, textY, "textFaint", UIFont.Small)
+                local tip = T("ZoneTrafficRateFixedTip", nil, nil, nil, nil)
+                self.paramRects[i] = { x = gx, y = gy, w = math.max(0, vx - 2 - gx), h = self.valH }
+                self.paramTips[i] = tip
+                self.lockedSliderRect = { x = gx, y = gy + self.valH, w = cw, h = math.max(0, self.paramRowH - self.valH) }
+                self.lockedSliderTip = tip
+            else
+                local draftV = C.paramOf(self.zone, p.key)
+                local curV = C.currentParam(self.zone, p.key)
+                local changed = draftV ~= nil and curV ~= nil and math.abs(draftV - curV) > 1e-6
+                local origText = changed and T("ShareBase", U.num(curV * p.scale) .. "%", nil, nil, nil) or nil
+                local origW = origText and tm:MeasureStringX(UIFont.Small, origText) or 0
+                local lblRight = vx - 6
+                local drewOrig = false
+                if origText and (lblRight - origW - 6 - gx) >= 32 then
+                    U.textRight(self, origText, lblRight, textY, "textFaint", UIFont.Small)
+                    lblRight = lblRight - origW - 6
+                    drewOrig = true
+                end
+                local availLbl = math.max(0, lblRight - gx)
+                local fitLbl = U.fit(label, availLbl, UIFont.Small)
+                U.text(self, fitLbl, gx, textY, "textMuted", UIFont.Small)
+                self.paramRects[i] = { x = gx, y = gy, w = math.max(0, vx - 2 - gx), h = self.valH }
+                if fitLbl ~= label or (changed and not drewOrig) then
+                    local curStr = curV ~= nil and (U.num(curV * p.scale) .. "%") or "-"
+                    local drfStr = draftV ~= nil and (U.num(draftV * p.scale) .. "%") or "-"
+                    self.paramTips[i] = changed and (label .. ": " .. curStr .. " -> " .. drfStr) or (label .. ": " .. drfStr)
+                end
             end
         end
     end
 
-    -- 沙盒估計行：僅 Parking／Quality／Service／Mod 組顯示（Traffic 與 Story 隱藏）
+    -- 沙盒估計行：塞車區顯示機率固定說明；Parking／Quality／Service／Mod 組顯示估計（空區改抽不顯示錯誤估算）；純 Story 隱藏
     local estY = self.estY + math.floor((self.estH - FH) / 2)
-    if not NO_ESTIMATE_ZONES[self.zone] then
+    local estW = math.max(0, self.moreBtn:getX() - ix - 8)
+    local bz = C.data and C.data.base and C.data.base.zones[self.zone]
+    if fixedRate then
+        local fullNote = T("ZoneTrafficRateFixed", nil, nil, nil, nil)
+        U.text(self, U.fit(fullNote, estW, UIFont.Small), ix, estY, "textMuted", UIFont.Small)
+        self.estRect = { x = ix, y = self.estY, w = estW, h = self.estH }
+        self.estTip = T("ZoneTrafficRateFixedTip", nil, nil, nil, nil)
+    elseif not isStoryOnlyZone(self.zone, bz) then
         local rate = SandboxVars and SandboxVars.CarSpawnRate or 4
         local rateLabel = getTextOrNull("Sandbox_CarSpawnRate_option" .. tostring(rate)) or tostring(rate)
-        local est = C.spawnsNothing(self.zone) and 0
-            or math.floor(M.stallChance(C.paramOf(self.zone, "spawnRate"), rate) * 100 + 0.5)
-        local fullEst = T("ZoneSandboxEst", rateLabel, tostring(est) .. "%", nil, nil)
-        local estW = math.max(0, self.moreBtn:getX() - ix - 8)
-        local fitEst = U.fit(fullEst, estW, UIFont.Small)
-        U.text(self, fitEst, ix, estY, "textMuted", UIFont.Small)
-        self.estRect = { x = ix, y = self.estY, w = estW, h = self.estH }
-        self.estTip = fitEst ~= fullEst and fullEst or nil
+        local state = rate == 1 and "none" or C.spawnEstimateState(self.zone)
+        if state == "redirect" then
+            local fullEst = T("ZoneSandboxEstRedirect", rateLabel, nil, nil, nil)
+            U.text(self, U.fit(fullEst, estW, UIFont.Small), ix, estY, "textMuted", UIFont.Small)
+            self.estRect = { x = ix, y = self.estY, w = estW, h = self.estH }
+            self.estTip = T("ZoneSandboxEstRedirectTip", nil, nil, nil, nil)
+        else
+            local est = state == "none" and 0
+                or math.floor(M.stallChance(C.paramOf(self.zone, "spawnRate"), rate) * 100 + 0.5)
+            local fullEst = T("ZoneSandboxEst", rateLabel, tostring(est) .. "%", nil, nil)
+            local fitEst = U.fit(fullEst, estW, UIFont.Small)
+            U.text(self, fitEst, ix, estY, "textMuted", UIFont.Small)
+            self.estRect = { x = ix, y = self.estY, w = estW, h = self.estH }
+            self.estTip = fitEst ~= fullEst and fullEst or nil
+        end
     else
         self.estRect = nil
         self.estTip = nil

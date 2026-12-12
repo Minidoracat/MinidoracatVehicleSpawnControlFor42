@@ -60,6 +60,27 @@ function M.stallChance(spawnRate, carSpawnRate)
     return math.min(rate + 1, 100) / 100
 end
 
+-- 原版塞車路段（IsoChunk.java:1384,1451,1518,1585,1686,1754-1798）：每個車位放車機率寫死門檻 80（<=），
+-- 不讀 VehicleType.spawnRate。只在「正式名與全部別名都是這四個鍵（忽略大小寫）、且不是 specialCar」時為真：
+-- 若 MOD 把塞車區與一般停車區併成同表（或標成特殊區被一般區隨機抽到），改 spawnRate 仍會影響一般車位，不誤停用。
+local TRAFFIC_JAM_KEYS = {
+    trafficjamw = true,
+    trafficjame = true,
+    trafficjams = true,
+    trafficjamn = true,
+}
+
+function M.isSpawnRateIgnored(name, baseZone)
+    if type(name) ~= "string" or not TRAFFIC_JAM_KEYS[string.lower(name)] then return false end
+    if type(baseZone) == "table" then
+        if baseZone.special == true then return false end
+        for _, alias in ipairs(baseZone.aliases or {}) do
+            if type(alias) ~= "string" or not TRAFFIC_JAM_KEYS[string.lower(alias)] then return false end
+        end
+    end
+    return true
+end
+
 -- ---------------------------------------------------------------- 原始分布快照
 -- dist＝VehicleZoneDistribution。business2–12 等別名指向同一張表：以表身分分組，
 -- 字典序最小的鍵當正式名稱，其他記成 aliases（只寫回一次，也不接受別名當設定鍵）。

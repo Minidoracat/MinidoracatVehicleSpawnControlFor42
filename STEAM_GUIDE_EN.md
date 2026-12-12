@@ -41,6 +41,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [h3]Spawn amount[/h3]
 [list]
 [*] [b]Per-slot spawn chance[/b]: set on the Zones tab; it decides how many of the zone's parking slots get a vehicle.
+[*] [b]Traffic jams[/b]: the game sets the spawn chance at each spot. The slider is disabled for all four traffic jam directions. Editing spawnRate in the config file won't change traffic density either. Vehicle weights still work.
 [*] [b]Other odds and condition[/b]: you can also change the odds of normal, burnt and special vehicles and the vehicle condition; the key and part damage odds are under "More settings".
 [*] [b]Sandbox "Vehicle Spawn Rate"[/b]: still applies on top of the per-slot chance; the panel shows the current sandbox value.
 [/list]
@@ -49,7 +50,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Pack multiplier[/b]: on the Vehicles tab, pick a source (vanilla or a mod) to make all of its vehicles more or less common in every zone at once; 0 disables the whole pack.
 [*] [b]Per-vehicle multiplier and disable[/b]: pick a vehicle to set its all-zones multiplier, or disable it everywhere.
 [*] [b]Zone weights[/b]: on the Zones tab, change each vehicle's weight in a zone, or use "Add vehicle..." to search for any vehicle and add it to a zone that never had it; weight 0 removes it from that zone.
-[*] [b]Disabling a whole zone[/b]: when every vehicle in a zone is removed or disabled, the zone spawns nothing at all (no normal, special or burnt vehicles instead), and other zones no longer lose vehicles because of it; the panel shows 0% special and burnt odds for that zone. Odds you set for that zone yourself still apply.
+[*] [b]Disabling a whole zone[/b]: removing or disabling every vehicle stops spawns by default. If you set custom odds for special or burnt vehicles, the game can still pick those instead. Set both to 0% to stop those spawns too.
 [*] [b]Spawn paint[/b]: choose which paint job a vehicle uses when it spawns in a zone, or keep it random.
 [/list]
 [h3]How weights work[/h3]
@@ -125,7 +126,9 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [list]
 [*] [b]Every apply is recorded[/b]: the revision, time, source (panel, config file, startup or restore), who made it and what changed.
 [*] [b]Restarts[/b]: a restart with unchanged settings does not add an entry.
-[*] [b]Restore[/b]: you can restore any of the last 10 revisions that were in effect; apply or discard your pending changes first.
+[*] [b]Restore[/b]: you can restore a revision if it's among the last 10 and has a backup. Apply or discard pending changes first. Edits made after you send an apply or restore request stay in the pending list.
+[*] [b]If saving fails[/b]: your draft stays open and the previous settings remain in effect. Check server write permissions and free space before retrying. If both the write and recovery fail, check config.json before restarting. Recover the last complete settings from backups if needed.
+[*] [b]Concurrent file edits[/b]: before applying or restoring, the server checks for changes saved outside the game. If the revision changed, review the differences before overwriting or select the revision to restore again.
 [*] [b]Offline edits[/b]: edits made to the config file while the server was offline are listed at the next startup.
 [/list]
 === 🧰 Parking lot refill (off by default)

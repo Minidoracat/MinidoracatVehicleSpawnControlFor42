@@ -24,31 +24,83 @@ S.POLL_MS = 60000
 
 -- ---------------------------------------------------------------- 檔案
 function S.readText(path)
-    local r = getFileReader(path, false)
+    if not getFileReader then return nil end
+    local okO, r = pcall(getFileReader, path, false)
+    if not okO then
+        print(M.LOG .. "cannot read " .. path .. ": " .. tostring(r))
+        return nil
+    end
     if not r then return nil end
     local lines = {}
-    local line = r:readLine()
-    while line ~= nil do
-        lines[#lines + 1] = line
-        line = r:readLine()
+    local okR, errR = pcall(function()
+        local line = r:readLine()
+        while line ~= nil do
+            lines[#lines + 1] = line
+            line = r:readLine()
+        end
+    end)
+    local okC, errC = pcall(r.close, r)
+    if not okR then
+        print(M.LOG .. "cannot read " .. path .. ": " .. tostring(errR))
+        return nil
     end
-    r:close()
+    if not okC then
+        print(M.LOG .. "cannot close " .. path .. ": " .. tostring(errC))
+        return nil
+    end
     return table.concat(lines, "\n")
 end
 
 function S.writeText(path, text)
-    local w = getFileWriter(path, true, false)
+    if not getFileWriter then
+        print(M.LOG .. "cannot write " .. path)
+        return false
+    end
+    local okO, w = pcall(getFileWriter, path, true, false)
+    if not okO then
+        print(M.LOG .. "cannot write " .. path .. ": " .. tostring(w))
+        return false
+    end
     if not w then
         print(M.LOG .. "cannot write " .. path)
         return false
     end
-    w:write(text)
-    w:close()
+    local okW, errW = pcall(w.write, w, text)
+    local okC, errC = pcall(w.close, w)
+    if not okW then
+        print(M.LOG .. "cannot write " .. path .. ": " .. tostring(errW))
+        return false
+    end
+    if not okC then
+        print(M.LOG .. "cannot write " .. path .. ": " .. tostring(errC))
+        return false
+    end
     return true
 end
 
+-- BufferedReader.readLine 把 \r\n 與 \r 視為行尾，並吃掉最後一個換行（LuaManager.java:5910-5938）
+local function normalizeText(text)
+    local s = string.gsub(text, "\r\n", "\n")
+    s = string.gsub(s, "\r", "\n")
+    if string.sub(s, -1) == "\n" then s = string.sub(s, 1, -2) end
+    return s
+end
+
+-- LuaFileWriter 底層是 PrintWriter，寫入錯誤不拋例外也未暴露 checkError（LuaManager.java:6687-6720,12809-12826）；
+-- 寫完讀回比對才能偵測靜默截斷或無法讀回。回傳 ok, readBack。
+local function writeVerified(path, text)
+    if not S.writeText(path, text) then return false, nil end
+    local readBack = S.readText(path)
+    if readBack == nil or readBack ~= normalizeText(text) then
+        print(M.LOG .. "write verification failed for " .. path)
+        return false, readBack
+    end
+    return true, readBack
+end
+
 local function writeJson(path, value)
-    return S.writeText(path, M.jsonEncode(value, true) .. "\n")
+    local ok = writeVerified(path, M.jsonEncode(value, true) .. "\n")
+    return ok
 end
 
 -- ---------------------------------------------------------------- 車輛目錄
@@ -124,8 +176,7 @@ function S.replacePreviewVehicle(vehicle)
 end
 
 -- ---------------------------------------------------------------- 狀態
-local function loadState()
-    local text = S.readText(S.STATE)
+local function loadState(text)
     local st = text and M.jsonDecode(text)
     if type(st) ~= "table" then st = {} end
     if type(st.firstSeen) ~= "table" then st.firstSeen = nil end
@@ -146,7 +197,38 @@ local function markSeen(st, scripts, now)
 end
 
 -- ---------------------------------------------------------------- 套用
-local function writeLive(built)
+local function snapshotLive()
+    local saved = {}
+    for name, z in pairs(S.base.zones) do
+        local live = z.live
+        if type(live) == "table" then
+            local params = {}
+            for p in pairs(M.ZONE_PARAMS) do params[p] = live[p] end
+            saved[name] = { live = live, vehicles = live.vehicles, params = params, specialCar = live.specialCar }
+        end
+    end
+    return saved
+end
+
+local function restoreLive(saved)
+    for name, old in pairs(saved) do
+        local ok, err = pcall(function()
+            local live = old.live
+            live.vehicles = old.vehicles
+            for p in pairs(M.ZONE_PARAMS) do live[p] = old.params[p] end
+            live.specialCar = old.specialCar
+        end)
+        if not ok then
+            print(M.LOG .. "restoreLive failed for " .. tostring(name) .. ": " .. tostring(err))
+        end
+    end
+    if VehicleType and VehicleType.Reset then
+        local ok, err = pcall(VehicleType.Reset)
+        if not ok then print(M.LOG .. "restoreLive Reset failed: " .. tostring(err)) end
+    end
+end
+
+local function applyLive(built)
     for name, z in pairs(built) do
         local live = S.base.zones[name].live
         local vehicles = {}
@@ -156,6 +238,15 @@ local function writeLive(built)
         if z.special ~= nil then live.specialCar = z.special end -- 清單空的特殊區不讓隨機特殊車抽到（M.build）
     end
     VehicleType.Reset() -- 下一次生車時用新表重建快取
+end
+
+local function writeLive(built)
+    local saved = snapshotLive()
+    local ok, err = pcall(applyLive, built)
+    if not ok then
+        restoreLive(saved)
+        error(err, 0)
+    end
 end
 
 local function writeCatalog(built)
@@ -179,34 +270,59 @@ local function writeCatalog(built)
             original = S.base.zones[name].vehicles }
     end
     for _, v in pairs(vehicles) do M.sortSafe(v.zones) end
-    writeJson(S.CATALOG, { revision = S.state.revision, generatedAt = getTimestampMs(),
+    return writeJson(S.CATALOG, { revision = S.state.revision, generatedAt = getTimestampMs(),
         note = "Generated by the server. Read-only: edit config.json instead.", vehicles = vehicles, zones = zones })
+end
+
+-- 補車報表也會重寫同一個檔。失敗警告只留一筆，恢復寫入時移除。
+function S.saveStatus()
+    local warnings = S.status.warnings
+    local message = "failed to write " .. S.STATUS
+    if warnings[#warnings] == message then warnings[#warnings] = nil end
+    if not writeJson(S.STATUS, S.status) then
+        warnings[#warnings + 1] = message
+        print(M.LOG .. "config warning: " .. message)
+    end
 end
 
 local function writeStatus(ok, source, errors, warnings)
     local newList = {}
     for full in pairs(S.info.isNew) do newList[#newList + 1] = full end
+    local warns = {}
+    for _, w in ipairs(warnings or {}) do warns[#warns + 1] = w end
     S.status = { ok = ok, source = source, revision = S.state.revision, checkedAt = getTimestampMs(),
-        errors = errors or {}, warnings = warnings or {}, newVehicles = M.sortSafe(newList) }
-    writeJson(S.STATUS, S.status)
+        errors = errors or {}, warnings = warns, newVehicles = M.sortSafe(newList) }
+    S.saveStatus()
 end
 
--- 接受的設定依修訂號輪流寫進 10 個槽（Lua 沒有刪檔 API）；回傳槽號供變更紀錄還原
+-- 接受的設定依修訂號輪流寫進 10 個槽（Lua 沒有刪檔 API）；回傳槽號供變更紀錄還原，寫入失敗回 nil（不留假槽號以免讀到舊槽）
 local function backup(text)
     local slot = S.state.revision % S.BACKUP_SLOTS + 1
-    S.writeText(DIR .. "backups/config-" .. slot .. ".json", text)
+    local path = DIR .. "backups/config-" .. slot .. ".json"
+    if not writeVerified(path, text) then
+        print(M.LOG .. "backup failed for revision " .. S.state.revision .. " (slot " .. slot .. ")")
+        return nil
+    end
     return slot
 end
 
+local function validSlot(slot)
+    local n = tonumber(slot)
+    if not n or n ~= math.floor(n) or n < 1 or n > S.BACKUP_SLOTS then return nil end
+    return n
+end
+
 function S.readBackup(slot)
-    return S.readText(DIR .. "backups/config-" .. slot .. ".json")
+    local n = validSlot(slot)
+    if not n then return nil end
+    return S.readText(DIR .. "backups/config-" .. n .. ".json")
 end
 
 local function addHistory(entry)
     local list = S.history
     list[#list + 1] = entry
     while #list > S.HISTORY_MAX do table.remove(list, 1) end
-    writeJson(S.HISTORY, list)
+    return writeJson(S.HISTORY, list)
 end
 
 -- 通知線上管理員（MVSC_ServerNet 提供）。通知失敗不能中斷套用：此時修訂號已遞增、表已改好，
@@ -224,7 +340,8 @@ function S.changesFrom(source, cfg)
     local prev
     if source == "boot" then
         local last = S.history[#S.history]
-        local raw = last and last.slot and M.jsonDecode(S.readBackup(last.slot) or "")
+        local text = last and last.revision == S.state.revision and last.slot and S.readBackup(last.slot)
+        local raw = text and M.jsonDecode(text)
         local old = type(raw) == "table" and M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts })
         if not old then return nil end
         prev = M.toRaw(old)
@@ -234,8 +351,31 @@ function S.changesFrom(source, cfg)
     return M.changes(prev, M.toRaw(cfg))
 end
 
+-- 寫入 config.json 失敗或 writeLive 失敗時，盡量回寫保全上個有效檔；
+-- 若連回寫也失敗，把磁碟現留的截斷內容記為 S.lastText，免得下次輪詢誤把殘檔當新設定。
+local function restoreConfigFile(prevDisk, prevLastText)
+    local fallback
+    if prevDisk ~= nil then
+        fallback = prevDisk .. "\n"
+    else
+        fallback = M.jsonEncode(M.toRaw(S.cfg), true) .. "\n"
+    end
+    local restored, readBack = writeVerified(S.CONFIG, fallback)
+    if restored then
+        if prevDisk ~= nil then S.lastText = prevLastText else S.lastText = readBack end
+        print(M.LOG .. "restored previous " .. S.CONFIG)
+        return true
+    end
+    local cur = readBack
+    if cur == nil then cur = S.readText(S.CONFIG) end
+    if cur ~= nil then S.lastText = cur end
+    print(M.LOG .. "failed to restore previous " .. S.CONFIG)
+    return false
+end
+
 -- 解析＋驗證＋套用一份設定檔文字。失敗時保留目前生效的設定（也不寫檔）。
--- opts.write＝驗證通過後才寫入 config.json（面板套用、還原）；opts.user＝操作者（變更紀錄）。回 ok, errors。
+-- opts.write＝驗證通過後才寫入 config.json（面板套用、還原）；opts.user＝操作者（變更紀錄）。
+-- 回 ok, errors（若 config.json 寫入失敗，第 3 個回傳值為 "save"）。
 function S.applyText(text, source, opts)
     opts = opts or {}
     local raw, perr = M.jsonDecode(text)
@@ -249,31 +389,69 @@ function S.applyText(text, source, opts)
         for _, e in ipairs(errors) do print(M.LOG .. "config rejected (" .. source .. "): " .. e) end
         if not opts.write then writeStatus(false, source, errors, warnings) end -- 面板送錯只回給送的人，不蓋掉檔案狀態
         notify(false, source, errors)
-        return false, errors
-    end
-    if opts.write then
-        S.writeText(S.CONFIG, text)
-        S.lastText = S.readText(S.CONFIG) -- 讀回值當輪詢基準（readLine 會吃掉結尾換行）
+        return false, errors, nil
     end
     local changes = S.changesFrom(source, cfg)
     -- 開服時和上一筆紀錄內容相同：照常重套（重開服後分布表回到原狀），但不加修訂號、不備份、不寫變更紀錄，
     -- 否則每次重啟都留一筆「與前一版內容相同」，10 個備份槽幾天內就被同一份設定洗掉（服主 2026-10-03 要求）。
     -- changes 為 nil（沒有上一筆可比，例如第一次開服）照常記成新修訂
     local unchanged = source == "boot" and changes ~= nil and #changes == 0
-    S.cfg = cfg
+    -- 先完成純計算再寫檔與改表：M.build 失敗時不污染 S.cfg、不寫 config.json
     local built = M.build(S.base, cfg, S.info)
-    writeLive(built)
+    local prevDisk, prevLastText, wroteConfig
+    if opts.write then
+        prevDisk = S.readText(S.CONFIG)
+        if prevDisk == nil and cacheFileExists(S.CONFIG) then
+            print(M.LOG .. "refused to overwrite unreadable " .. S.CONFIG)
+            return false, { "cannot read " .. S.CONFIG }, "save"
+        end
+        prevLastText = S.lastText
+        local okWrite, readBack = writeVerified(S.CONFIG, text)
+        if not okWrite then
+            local curDisk = readBack
+            if curDisk == nil then curDisk = S.readText(S.CONFIG) end
+            -- 只有原檔實際被改動／截斷時才嘗試回寫（getFileWriter 回 nil 時原檔未被動到）
+            if curDisk ~= prevDisk then
+                restoreConfigFile(prevDisk, prevLastText)
+            end
+            local saveErr = { "failed to write " .. S.CONFIG }
+            print(M.LOG .. "config save failed (" .. source .. "): " .. S.CONFIG)
+            return false, saveErr, "save"
+        end
+        S.lastText = readBack -- 讀回值當輪詢基準（readLine 會吃掉結尾換行）
+        wroteConfig = true
+    end
+    local okLive, errLive = pcall(writeLive, built)
+    if not okLive then
+        if wroteConfig then
+            restoreConfigFile(prevDisk, prevLastText)
+        end
+        error(errLive, 0)
+    end
+    S.cfg = cfg
     if not unchanged then S.state.revision = S.state.revision + 1 end
-    writeJson(S.STATE, S.state) -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
+    if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
+        warnings[#warnings + 1] = "failed to write " .. S.STATE
+    end
     local slot = nil
-    if not unchanged then slot = backup(text) end
-    writeCatalog(built)
-    writeStatus(true, source, {}, warnings)
     if not unchanged then
-        addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
+        slot = backup(text)
+        if not slot then
+            warnings[#warnings + 1] = "failed to write backup for revision " .. S.state.revision
+        end
+    end
+    if not writeCatalog(built) then
+        warnings[#warnings + 1] = "failed to write " .. S.CATALOG
+    end
+    if not unchanged then
+        local histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
             changeCount = changes and #changes or nil })
+        if not histOk then
+            warnings[#warnings + 1] = "failed to write " .. S.HISTORY
+        end
     end
+    writeStatus(true, source, {}, warnings)
     for _, w in ipairs(warnings) do print(M.LOG .. "config warning: " .. w) end
     if unchanged then
         print(M.LOG .. "config unchanged since revision " .. S.state.revision .. ", re-applied without a new revision (boot)")
@@ -281,16 +459,18 @@ function S.applyText(text, source, opts)
         print(M.LOG .. "applied config revision " .. S.state.revision .. " (" .. source .. (opts.user and (", " .. opts.user) or "") .. ")")
     end
     notify(true, source, {})
-    return true, {}
+    return true, {}, nil
 end
 
-local function loadHistory()
-    local text = S.readText(S.HISTORY)
+local function loadHistory(text)
     local list = text and M.jsonDecode(text)
     if type(list) ~= "table" then return {} end
     local out = {}
     for _, e in ipairs(list) do
-        if type(e) == "table" and tonumber(e.revision) then out[#out + 1] = e end
+        if type(e) == "table" and tonumber(e.revision) then
+            e.slot = validSlot(e.slot)
+            out[#out + 1] = e
+        end
     end
     return out
 end
@@ -320,6 +500,16 @@ end
 -- ---------------------------------------------------------------- 開服與輪詢
 function S.init()
     if S.base then return end
+    -- getFileReader 在檔案不存在及讀取失敗時都可能回 nil。不能因此用初始值蓋掉原檔。
+    local text = S.readText(S.CONFIG)
+    local stateText = S.readText(S.STATE)
+    local historyText = S.readText(S.HISTORY)
+    if (not text and cacheFileExists(S.CONFIG)) or (not stateText and cacheFileExists(S.STATE))
+        or (not historyText and cacheFileExists(S.HISTORY)) then
+        print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
+        S.nextPoll = getTimestampMs() + S.POLL_MS
+        return
+    end
     addLowercaseAliases(VehicleZoneDistribution)
     S.base = M.snapshot(VehicleZoneDistribution, function(name)
         local s = ScriptManager.instance:getVehicle(name)
@@ -332,26 +522,43 @@ function S.init()
     local catalog = S.collectScripts()
     local scripts = {}
     for full in pairs(catalog) do scripts[full] = true end
-    S.state = loadState()
-    S.history = loadHistory()
+    S.state = loadState(stateText)
+    S.history = loadHistory(historyText)
+    for _, e in ipairs(S.history) do
+        local rev = tonumber(e.revision)
+        if rev and rev > S.state.revision then S.state.revision = rev end
+    end
     S.info = { catalog = catalog, scripts = scripts, sourceOf = {}, isNew = markSeen(S.state, scripts, getTimestampMs()) }
     for full, s in pairs(catalog) do S.info.sourceOf[full] = s.source end
     S.cfg = M.defaultConfig()
 
-    local text = S.readText(S.CONFIG)
+    local bootError
     if text == nil then
-        S.writeText(S.CONFIG, M.jsonEncode(M.defaultConfig(), true) .. "\n")
-        print(M.LOG .. "created default " .. S.CONFIG)
-        -- 以讀回的內容當比對基準：readLine 會吃掉結尾換行，拿寫入字串比會被輪詢誤判成外部修改
-        text = S.readText(S.CONFIG) or ""
+        local ok, readBack = writeVerified(S.CONFIG, M.jsonEncode(S.cfg, true) .. "\n")
+        if ok then
+            text = readBack
+            print(M.LOG .. "created default " .. S.CONFIG)
+        else
+            bootError = "failed to create default " .. S.CONFIG
+            print(M.LOG .. bootError)
+            text = readBack or S.readText(S.CONFIG)
+        end
     end
     S.lastText = text
-    if not S.applyText(text, "boot") then
-        -- 開服時設定檔壞掉：用原始分布（空設定）啟動，讓目錄與狀態仍可用
+    if bootError or not S.applyText(text, "boot", nil) then
+        -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
         writeLive(built)
-        writeJson(S.STATE, S.state)
-        writeCatalog(built)
+        local warnings = {}
+        if not writeJson(S.STATE, S.state) then warnings[#warnings + 1] = "failed to write " .. S.STATE end
+        if not writeCatalog(built) then warnings[#warnings + 1] = "failed to write " .. S.CATALOG end
+        for _, w in ipairs(warnings) do print(M.LOG .. "config warning: " .. w) end
+        if bootError then
+            writeStatus(false, "boot", { bootError }, warnings)
+        elseif #warnings > 0 then
+            for _, w in ipairs(warnings) do S.status.warnings[#S.status.warnings + 1] = w end
+            S.saveStatus()
+        end
     end
     S.nextPoll = getTimestampMs() + S.POLL_MS
 end
@@ -359,16 +566,16 @@ end
 function S.poll()
     local text = S.readText(S.CONFIG)
     if text == nil or text == S.lastText then return end
+    S.applyText(text, "file", nil)
     S.lastText = text
-    S.applyText(text, "file")
 end
 
 local function onTick()
-    if not S.base then return end
+    if not S.nextPoll then return end
     local now = getTimestampMs()
     if now < S.nextPoll then return end
     S.nextPoll = now + S.POLL_MS
-    S.poll()
+    if S.base then S.poll() else S.init() end
 end
 
 -- OnInitGlobalModData 在專用伺服器與單人都會觸發，且早於第一次生車（E2E spike-mp）

@@ -392,7 +392,7 @@ end
 -- 套用鈕送出每幀畫出的伺服器修訂 shownRev；走 panel:onApply(shownRev)
 function Review:onApply()
     if C.applying or C.loading or #C.changes() == 0 then return end
-    if self.panel then self.panel:onApply(self.shownRev) end
+    if self.panel and self.panel.review == self then self.panel:onApply(self.shownRev) end
 end
 
 function Review:onCancel()

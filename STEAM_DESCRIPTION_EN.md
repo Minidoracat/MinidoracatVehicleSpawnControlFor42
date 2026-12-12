@@ -17,14 +17,14 @@ Adjust how many vehicles spawn in each zone and which ones, from an in-game pane
 [olist]
 [*] Multiplayer: admins open the vanilla Admin Panel and click the last button, "Vehicle Spawn Control"
 [*] Singleplayer: right-click the ground and choose "Vehicle Spawn Control"
-[*] Adjust vehicles or zones and press "Apply changes"; areas generated from then on follow the new settings, while vehicles already in the world stay as they are
+[*] Adjust vehicles or zones, press "Review and apply" and confirm the changes. Only newly generated areas use the new settings. Existing vehicles stay as they are
 [*] Rather not open the game? Edit the config file and save it; the change applies automatically
 [/olist]
 
 [h2]✨ Features[/h2]
 [list]
 [*] [b]Automatic vehicle list[/b]: vanilla and every modded vehicle, labeled with the mod that adds it
-[*] [b]Spawn amount[/b]: change each zone's spawn chance and its burnt and special vehicle odds
+[*] [b]Spawn amount[/b]: adjust parking slot spawn chances and the odds of burnt and special vehicles. The game sets the spawn chance in traffic jams
 [*] [b]Vehicle mix[/b]: scale a whole mod at once, or tune one vehicle's weight in each zone
 [*] [b]3D preview and paint swatches[/b]: click a paint swatch to switch the 3D preview to that paint job; a limit of the game's built-in engine keeps the preview color fixed, while spawned vehicles still get random colors
 [*] [b]Spawn near me[/b]: pick a model and paint, and a ready-to-drive one appears in an open spot next to you

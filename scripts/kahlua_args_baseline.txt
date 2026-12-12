@@ -16,6 +16,5 @@
 7	client/MinidoracatVehicleSpawnControl/MVSC_Widgets.lua|fontH|0<1
 3	client/MinidoracatVehicleSpawnControl/MVSC_Widgets.lua|text|5<6
 1	client/MinidoracatVehicleSpawnControl/MVSC_Widgets.lua|wrap|2<3
-2	server/MinidoracatVehicleSpawnControl/MVSC_Server.lua|applyText|2<3
 1	server/MinidoracatVehicleSpawnControl/MVSC_ServerNet.lua|summary|0<1
 4	shared/MinidoracatVehicleSpawnControl/MVSC_Core.lua|checkNumber|2<3

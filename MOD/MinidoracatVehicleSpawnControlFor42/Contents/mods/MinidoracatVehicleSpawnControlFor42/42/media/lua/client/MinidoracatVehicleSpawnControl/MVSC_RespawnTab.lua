@@ -42,11 +42,20 @@ local function formatHours(v)
     return T("HoursValue", U.num(v), nil, nil, nil)
 end
 
--- 一般停車格每個車位有車的機率（照目前草稿與沙盒「車輛數量」）：說明 100% 是原版平均、不是每格補滿
-local function stallPercent()
-    local rate = C.data and C.draft and C.data.base.zones.parkingstall and C.paramOf("parkingstall", "spawnRate") or nil
-    if rate and C.spawnsNothing("parkingstall") then return "0%" end
-    return U.num(math.floor(M.stallChance(rate, SandboxVars and SandboxVars.CarSpawnRate) * 100 + 0.5)) .. "%"
+-- 一般停車格每個車位有車的機率（照目前草稿與沙盒「車輛數量」）：說明 100% 是原版平均、不是每格補滿。
+-- 回傳 state（"normal"／"none"／"redirect"）與格式化百分比（"redirect" 時為 nil，避免顯示錯誤估算）
+local function stallEstimate()
+    local carRate = SandboxVars and SandboxVars.CarSpawnRate
+    if carRate == 1 then return "none", "0%" end
+    local base = C.data and C.data.base
+    local pz = base and (base.aliasOf.parkingstall or "parkingstall") or nil
+    local rate = pz and C.draft and base.zones[pz] and C.paramOf(pz, "spawnRate") or nil
+    if rate then
+        local state = C.spawnEstimateState(pz)
+        if state == "none" then return "none", "0%" end
+        if state == "redirect" then return "redirect", nil end
+    end
+    return "normal", U.num(math.floor(M.stallChance(rate, carRate) * 100 + 0.5)) .. "%"
 end
 
 local function minDistText()
@@ -113,8 +122,16 @@ Tab.ROWS = {
     { key = "density", label = "RespawnDensity", prompt = "RespawnDensityPrompt",
         step = function(v, dir) return (v or 100) + dir * 10 end,
         format = function(v) return U.num(v or 0) .. "%" end,
-        sub = function() return T("RespawnDensitySub", "100%", stallPercent(), nil, nil) end,
-        tip = function() return T("RespawnDensityTip", stallPercent(), nil, nil, nil) end },
+        sub = function()
+            local state, pct = stallEstimate()
+            if state == "redirect" then return T("RespawnDensitySubRedirect", "100%", nil, nil, nil) end
+            return T("RespawnDensitySub", "100%", pct, nil, nil)
+        end,
+        tip = function()
+            local state, pct = stallEstimate()
+            if state == "redirect" then return T("RespawnDensityTipRedirect", nil, nil, nil, nil) end
+            return T("RespawnDensityTip", pct, nil, nil, nil)
+        end },
     { key = "safehouseMargin", label = "RespawnMargin", prompt = "RespawnMarginPrompt",
         step = function(v, dir) return (v or 0) + dir * 5 end,
         format = function(v) return T("TilesValue", U.num(v or 0), nil, nil, nil) end,

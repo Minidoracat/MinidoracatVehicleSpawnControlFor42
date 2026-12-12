@@ -37,21 +37,20 @@ function N.reply(player, cmd, args)
     end
 end
 
-local function statusCopy()
-    return M.copy(S.status or {})
+-- 寫入成功後權限可能已變更，不依賴下一次 hello 才取得該修訂的設定、警告與備份狀態。
+local function revisionData()
+    return { revision = S.state.revision, config = M.toRaw(S.cfg), status = M.copy(S.status or {}), history = M.copy(S.history) }
 end
 
 -- 面板需要的全部資料：原始分布、車輛目錄、目前設定、狀態、變更紀錄
-function N.sendSnapshot(player)
-    N.syncId = (N.syncId or 0) + 1
-    local sync = N.syncId
+function N.sendSnapshot(player, sync)
     local zoneNames, vehicleNames = M.sortedKeys(S.base.zones), M.sortedKeys(S.info.catalog)
     N.reply(player, "begin", { sync = sync, revision = S.state.revision, zones = #zoneNames, vehicles = #vehicleNames })
     local batch = {}
     local n = 0
     for _, name in ipairs(zoneNames) do
         local z = S.base.zones[name]
-        batch[name] = { vehicles = M.copy(z.vehicles), params = M.copy(z.params), aliases = M.copy(z.aliases) }
+        batch[name] = { vehicles = M.copy(z.vehicles), params = M.copy(z.params), aliases = M.copy(z.aliases), special = z.special }
         n = n + 1
         if n >= N.ZONE_BATCH then N.reply(player, "zones", { sync = sync, items = batch }); batch, n = {}, 0 end
     end
@@ -65,9 +64,10 @@ function N.sendSnapshot(player)
         if n >= N.VEHICLE_BATCH then N.reply(player, "vehicles", { sync = sync, items = batch }); batch, n = {}, 0 end
     end
     if n > 0 then N.reply(player, "vehicles", { sync = sync, items = batch }) end
-    N.reply(player, "done", { sync = sync, revision = S.state.revision, config = M.toRaw(S.cfg),
-        status = statusCopy(), history = M.copy(S.history), respawn = M.Respawn and M.Respawn.summary() or nil,
-        backupSlots = S.BACKUP_SLOTS })
+    local data = revisionData()
+    data.sync, data.backupSlots = sync, S.BACKUP_SLOTS
+    if M.Respawn then data.respawn = M.Respawn.summary() end
+    N.reply(player, "done", data)
 end
 
 local function username(player)
@@ -76,43 +76,41 @@ end
 
 N.handlers = {}
 
-N.handlers.hello = function(player)
-    N.sendSnapshot(player)
+N.handlers.hello = function(player, args)
+    N.sendSnapshot(player, args.sync)
+end
+
+local function applyConfig(player, text, source)
+    local ok, errors, reason = S.applyText(text, source, { write = true, user = username(player) })
+    if ok then
+        local result = revisionData()
+        result.ok = true
+        return result
+    end
+    local failure = { ok = false, revision = S.state.revision, reason = reason }
+    if not reason then failure.errors = errors end
+    return failure
 end
 
 -- args = { base = 草稿基準修訂號（或確認覆寫時使用者看過的修訂號）, config = raw 設定 }
 N.handlers.apply = function(player, args)
-    if type(args.config) ~= "table" then
-        N.reply(player, "applyResult", { ok = false, errors = { "missing config" } })
-        return
-    end
-    if tonumber(args.base) ~= S.state.revision then
-        N.reply(player, "applyResult", { ok = false, stale = true, revision = S.state.revision })
-        return
-    end
-    local text = M.jsonEncode(args.config, true) .. "\n"
-    local ok, errors = S.applyText(text, "panel", { write = true, user = username(player) })
-    N.reply(player, "applyResult", { ok = ok, errors = errors, revision = S.state.revision })
+    if type(args.config) ~= "table" then return { ok = false, errors = { "missing config" } } end
+    return applyConfig(player, M.jsonEncode(args.config, true) .. "\n", "panel")
 end
 
--- args = { revision }：只能還原到備份槽還沒被覆寫的修訂（最近 10 次）
+-- args = { base, revision }：只能還原到備份槽還沒被覆寫的修訂（最近 10 次）
 N.handlers.restore = function(player, args)
     local rev = tonumber(args.revision)
     local entry
     for _, e in ipairs(S.history) do
         if e.revision == rev then entry = e end
     end
-    if not entry or S.state.revision - rev >= S.BACKUP_SLOTS then
-        N.reply(player, "applyResult", { ok = false, errors = { "backup for revision " .. tostring(rev) .. " is no longer kept" } })
-        return
+    if not entry or not entry.slot or S.state.revision - rev >= S.BACKUP_SLOTS then
+        return { ok = false, errors = { "backup for revision " .. tostring(rev) .. " is no longer kept" } }
     end
     local text = S.readBackup(entry.slot)
-    if not text then
-        N.reply(player, "applyResult", { ok = false, errors = { "backup file missing" } })
-        return
-    end
-    local ok, errors = S.applyText(text, "restore", { write = true, user = username(player) })
-    N.reply(player, "applyResult", { ok = ok, errors = errors, revision = S.state.revision })
+    if not text then return { ok = false, errors = { "backup file missing" } } end
+    return applyConfig(player, text, "restore")
 end
 
 -- 車況同原版 /addvehicle（AddVehicleCommand.java:111-115）：鑰匙插在點火開關、零件全修好、駕駛座車門解鎖
@@ -139,23 +137,43 @@ N.handlers.spawn = function(player, args)
         reply.ok, reply.reason = v ~= nil, reason
     end
     print(M.LOG .. "spawn " .. full .. " by " .. username(player) .. ": " .. (reply.reason or "placed"))
-    N.reply(player, "spawnResult", reply)
+    return reply
+end
+
+local function dispatch(command, player, args)
+    if not N.canAdmin(player) then
+        print(M.LOG .. "denied " .. command .. " from " .. username(player))
+        return "denied", { cmd = command, sync = command == "hello" and args.sync or nil }
+    end
+    if not (S.base and S.info and S.state and S.cfg) then return nil, nil end
+    if command == "hello" then
+        N.handlers.hello(player, args)
+        return "sent", nil
+    end
+    if command == "spawn" then return "spawnResult", N.handlers.spawn(player, args) end
+    -- 服主可能剛手改檔案，不能等下一分鐘才發現面板已經覆蓋了它。
+    S.poll()
+    if tonumber(args.base) ~= S.state.revision then
+        return "applyResult", { ok = false, cmd = command, stale = true, revision = S.state.revision }
+    end
+    return "applyResult", N.handlers[command](player, args)
 end
 
 function N.onClientCommand(module, command, player, args)
-    if module ~= M.NET_MODULE then return end
-    local fn = N.handlers[command]
-    if not fn then return end
-    if not N.canAdmin(player) then
-        print(M.LOG .. "denied " .. tostring(command) .. " from " .. username(player))
-        N.reply(player, "denied", { cmd = command })
-        return
+    if module ~= M.NET_MODULE or not N.handlers[command] then return end
+    args = type(args) == "table" and args or {}
+    if command == "hello" then
+        -- 只回傳識別這輪請求的數字，不把任意客戶端資料放進每一批快照。
+        args = { sync = type(args.sync) == "number" and args.sync or 0 }
     end
-    if not S.base then
-        N.reply(player, "applyResult", { ok = false, errors = { "server not ready" } })
-        return
+    local ok, reply, result = pcall(dispatch, command, player, args)
+    if not ok or not reply then
+        print(M.LOG .. command .. " failed: " .. tostring(reply or "server not ready"))
+        reply = command == "hello" and "loadFailed" or command == "spawn" and "spawnResult" or "applyResult"
+        result = { ok = false, cmd = command, reason = "command" }
+        if command == "hello" then result.sync = args.sync end
     end
-    fn(player, type(args) == "table" and args or {})
+    if reply ~= "sent" then N.reply(player, reply, result) end
 end
 
 -- 任何來源套用或拒絕後，通知線上有權限的人（面板開著就會提示重新載入）

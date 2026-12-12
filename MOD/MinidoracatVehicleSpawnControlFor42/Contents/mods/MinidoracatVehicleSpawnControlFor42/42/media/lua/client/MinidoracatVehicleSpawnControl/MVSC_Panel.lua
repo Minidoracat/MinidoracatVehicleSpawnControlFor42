@@ -493,12 +493,13 @@ function Hist:backupSlots()
 end
 
 function Hist:hasBackup(e)
-    return e ~= nil and C.data ~= nil and e.revision ~= C.data.revision and (C.data.revision - e.revision) < self:backupSlots()
+    return e ~= nil and e.slot ~= nil and C.data ~= nil and e.revision ~= C.data.revision
+        and (C.data.revision - e.revision) < self:backupSlots()
 end
 
--- 有未套用的編輯時不能還原（還原成功會以新快照取代草稿；C.restore 同樣不送）
+-- 還原之前先處理既有編輯，送出後才改的則保留。
 function Hist:canRestore(e)
-    return self:hasBackup(e) and not C.hasChanges() and not C.applying
+    return self:hasBackup(e) and not C.hasChanges() and not C.applying and not C.loading and not C.stale
 end
 
 function Hist:createChildren()
@@ -639,11 +640,17 @@ function Hist:onRestore()
     local e = self:selectedEntry()
     if not self:canRestore(e) then return end
     -- 對話框不擋面板：開著時又改了東西，按確認要說明為什麼沒還原
+    local base = C.data.revision
     W.dialog({ title = T("Restore", nil, nil, nil, nil), message = T("ConfirmRestore", tostring(e.revision), nil, nil, nil),
         confirm = T("Restore", nil, nil, nil, nil),
         onConfirm = function()
             if C.hasChanges() then
                 if MVSC_Panel.instance then MVSC_Panel.instance:say(T("RestoreNeedsClean", nil, nil, nil, nil), 8000, true) end
+                return
+            end
+            if C.stale or C.data.revision ~= base then
+                self.panel:say(T("RestoreStale", nil, nil, nil, nil), 8000, true)
+                if C.stale and not C.loading then C.request() end
                 return
             end
             C.restore(e.revision)
@@ -899,10 +906,13 @@ function P:openReview()
 end
 
 -- 生成到身邊失敗的原因（N.handlers.spawn、R.spawnNear）→ 翻譯鍵；其餘（unknown、rejected）用 SpawnFailed
-local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling", denied = "SpawnDenied" }
+local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling",
+    denied = "SpawnDenied", command = "CommandFailed" }
 
 function P:onEvent(event, args)
     if event == "loaded" then
+        self.loadError = nil
+        if self.review then self.review.applyBtn.pressed = false end
         self.vehicleTab:refresh()
         self.zoneTab:refresh()
         self.respawnTab:refresh()
@@ -936,7 +946,10 @@ function P:onEvent(event, args)
         if self.review then self.review:refresh() end
     elseif event == "applyResult" then
         if args.stale then
-            if self.review then
+            if args.cmd == "restore" then
+                self:say(T("RestoreStale", nil, nil, nil, nil), 8000, true)
+                if not C.loading then C.request() end
+            elseif self.review then
                 self.review:onStaleRejected()
             elseif C.data and C.latest and C.data.revision ~= C.latest then
                 self.pendingReview = true
@@ -946,14 +959,25 @@ function P:onEvent(event, args)
             end
         elseif not args.ok then
             if self.review then self.review:onCancel() end
-            W.dialog({ title = T("ApplyFailed", nil, nil, nil, nil), message = "", lines = args.errors or {}, cancel = false })
+            local msg = args.reason and T(args.reason == "save" and "SaveFailed" or "CommandFailed", nil, nil, nil, nil)
+            W.dialog({ title = T(msg and "Title" or "ApplyFailed", nil, nil, nil, nil), message = msg or "", lines = args.errors, cancel = false })
         else
             if self.review then self.review:onCancel() end
             self:say(T("Applied", tostring(args.revision), nil, nil, nil), 6000, false)
         end
-    elseif event == "denied" then
-        self.pendingReview = nil
-        self:say(T("Denied", nil, nil, nil, nil), 8000, true)
+    elseif event == "denied" or event == "loadFailed" then
+        local key = event == "denied" and "Denied" or "LoadFailed"
+        if args.cmd ~= "spawn" then
+            self.pendingReview = nil
+            if self.review then self.review:onCancel() end
+            if not C.data then
+                self.loadError = key
+            elseif args.cmd == "hello" then
+                -- 寫入已成功但補載失敗時，頁面仍須顯示回覆帶回的設定和紀錄。
+                self:onEvent("loaded", nil)
+            end
+        end
+        self:say(T(key, nil, nil, nil, nil), 8000, true)
     elseif event == "spawnResult" then
         local v = args.ok and C.data and C.data.catalog[args.full]
         if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full), nil, nil, nil), 8000, false)
@@ -993,7 +1017,7 @@ end
 
 -- 主按鈕：沒有過期直接開確認框；草稿過期時先重新載入快照（保留編輯），快照到後再開確認框
 function P:onChanges()
-    if not C.data or #C.changes() == 0 then return end
+    if C.applying or C.loading or not C.data or #C.changes() == 0 then return end
     if self.review then
         self.review:refresh()
         return
@@ -1011,7 +1035,7 @@ function P:prerender()
     self:updateSyncBadge()
     local n = #C.changes()
     if self._barN ~= n then self:layoutBar(n) end
-    self.applyBtn:setUsable(n > 0 and C.data ~= nil and not C.applying and not self.pendingReview)
+    self.applyBtn:setUsable(n > 0 and C.data ~= nil and not C.applying and not C.loading and not self.pendingReview)
     self.discardBtn:setUsable((n > 0 or C.stale ~= nil) and not C.applying)
     -- 底部狀態列：分隔線＋狀態圖示＋文字
     local by = self.height - self.barH
@@ -1021,7 +1045,8 @@ function P:prerender()
     local text, token, icon
     if self.flash and getTimestampMs() < self.flashUntil then
         text, token, icon = self.flash, self.flashBad and "errorText" or "text", self.flashBad and "close" or "clipboardCheck"
-    elseif C.loading or not C.data then text, token, icon = T("Loading", nil, nil, nil, nil), "textMuted", "reload"
+    elseif C.loading then text, token, icon = T("Loading", nil, nil, nil, nil), "textMuted", "reload"
+    elseif not C.data then text, token, icon = T(self.loadError or "LoadFailed", nil, nil, nil, nil), "errorText", "close"
     elseif C.stale then text, token, icon = T("StaleNotice", tostring(C.stale), nil, nil, nil), "text", "reload"
     else
         local st = C.data.status or {}
@@ -1047,12 +1072,16 @@ end
 
 function P:render()
     if not C.data then
-        U.text(self, T("Loading", nil, nil, nil, nil), math.floor(self.width / 2) - 60, math.floor(self.height / 2), "textMuted", UIFont.Medium)
+        local key = C.loading and "Loading" or self.loadError or "LoadFailed"
+        local msg = U.fit(T(key, nil, nil, nil, nil), self.width - 40, UIFont.Medium)
+        U.text(self, msg, math.floor((self.width - getTextManager():MeasureStringX(UIFont.Medium, msg)) / 2),
+            math.floor(self.height / 2), "textMuted", UIFont.Medium)
     end
 end
 
 function P:close()
     self.pendingReview = nil
+    W.closePopups()
     if self.review then self.review:onCancel() end
     C.off(self.listener)
     self:removeFromUIManager()

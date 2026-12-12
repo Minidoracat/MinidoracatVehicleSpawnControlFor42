@@ -12,11 +12,10 @@ C.draft = nil       -- raw 設定（與 config.json 同格式），面板編輯�
 C.draftBase = nil   -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
 C.latest = nil      -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
 C.version = 0
--- 套用送出當下的草稿版本。有值＝套用還沒回覆（快照只在和新設定相同時取代草稿）；回覆成功時轉進 replaceDraft.version。
--- nil＝沒有進行中的套用（還原、套用被拒）。套用途中放棄時改記放棄後的版本：放棄後沒再編輯，回覆後的快照照常取代草稿
-C.sentVersion = nil
 C.applying = nil
 C.listeners = {}
+local requestId = 0
+local editStart -- 送出或放棄時的設定；回覆前的新編輯只和這份比
 
 -- ---------------------------------------------------------------- 傳輸
 function C.send(cmd, args)
@@ -39,8 +38,9 @@ local function emit(event, args)
 end
 
 function C.request()
-    C.loading = { zones = {}, vehicles = {} }
-    C.send("hello", {})
+    requestId = requestId + 1
+    C.loading = { sync = requestId, zones = {}, vehicles = {}, zoneCount = 0, vehicleCount = 0 }
+    C.send("hello", { sync = requestId })
 end
 
 -- ---------------------------------------------------------------- 快照組裝
@@ -84,11 +84,12 @@ local function finishSnapshot(args)
     local L = C.loading
     local base = { zones = {}, aliasOf = {} }
     for name, z in pairs(L.zones) do
-        base.zones[name] = { vehicles = z.vehicles or {}, params = z.params or {}, aliases = z.aliases or {} }
+        base.zones[name] = { vehicles = z.vehicles or {}, params = z.params or {}, aliases = z.aliases or {}, special = z.special }
         for _, a in ipairs(z.aliases or {}) do base.aliasOf[a] = name end
     end
     for full, v in pairs(L.vehicles) do v.display = localName(v, full) end
-    local dirty = C.hasChanges()
+    -- 回覆前改回舊值也算編輯。只有還原或放棄後完全沒改，才可以跟著新快照前進。
+    local replace = not C.hasChanges() and (not C.applying or editStart == C.data.config)
     -- 補車統計（伺服器回報幾秒前補的，換成本機時間，客戶端與伺服器的時鐘不必一致）
     local now = getTimestampMs()
     local respawn = args.respawn
@@ -100,88 +101,100 @@ local function finishSnapshot(args)
         respawn = type(respawn) == "table" and respawn or nil, loadedAt = now, backupSlots = tonumber(args.backupSlots) }
     C.loading = nil
     seen(args.revision)
-    -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；套用送出到快照之間的編輯也保留，並改以剛套用的修訂為基準；
-    -- 和新設定已經一樣就等於沒有編輯，換成新快照
-    local rd = C.replaceDraft
-    local rev = tonumber(args.revision)
-    local replace
-    if rd and rd.revision and rev and rev < rd.revision then
-        -- 比剛套用的修訂舊的快照（較早的請求晚到）：留著 rd 等新快照，草稿不動
-        rd = nil
-        replace = false
-    elseif rd then
-        C.replaceDraft = nil
-        replace = rd.version == nil or rd.version == C.version
-    elseif C.sentVersion then
-        -- 套用還沒回覆：草稿是送出的那份或之後的編輯，和舊快照比沒有差異也不代表沒有編輯，留著（和新快照一樣才換）。
-        -- 例外是套用途中放棄、之後沒再編輯（草稿等於舊快照、版本還是放棄當下的）：照常換成新快照
-        replace = not dirty and C.sentVersion == C.version
-    else
-        replace = not dirty
+    if replace then
+        C.draft = M.copy(C.data.config)
+        if C.applying then editStart = C.data.config end
     end
-    if replace or not C.hasChanges() then
-        C.draft, C.draftBase = M.copy(C.data.config), args.revision
-    elseif rd then
-        C.draftBase = rd.revision
-    end
-    -- 快照換了 data，effective 的快取靠版本失效，所以照樣遞增；草稿沒再被編輯時，等著比對的兩個版本號跟著前進，
-    -- 否則下一份快照會誤以為送出後改過草稿、不肯取代（別人在這之間套用時，自己套用過的設定會被當成未套用變更）
-    local v0 = C.version or 0
-    C.version = v0 + 1
-    if C.replaceDraft and C.replaceDraft.version == v0 then C.replaceDraft.version = C.version end
-    if C.sentVersion == v0 then C.sentVersion = C.version end
+    C.version = C.version + 1
+    if replace or not C.hasChanges() then C.draftBase = args.revision end
     syncStale()
     emit("loaded", args)
 end
 
-C.handlers = {
-    begin = function(args) C.loading = { sync = args.sync, zones = {}, vehicles = {} } end,
-    zones = function(args)
-        if not C.loading or C.loading.sync ~= args.sync then return end
-        for k, v in pairs(args.items) do C.loading.zones[k] = v end
-    end,
-    vehicles = function(args)
-        if not C.loading or C.loading.sync ~= args.sync then return end
-        for k, v in pairs(args.items) do C.loading.vehicles[k] = v end
-    end,
-    done = function(args)
-        if not C.loading or C.loading.sync ~= args.sync then return end
-        finishSnapshot(args)
-    end,
-    applyResult = function(args)
-        C.applying = nil
-        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原時 sentVersion 為 nil，一律取代）。
-        -- 草稿本身不清空——快照送達前面板每幀都還在讀它
-        if args.ok then C.replaceDraft = { version = C.sentVersion, revision = args.revision } end
-        C.sentVersion = nil
-        -- 過期拒絕帶著伺服器目前的修訂：就算漏收了 changed，放棄時也知道要重新載入
-        if args.stale then
-            seen(args.revision)
-            syncStale()
+-- RELIABLE 不保證順序。只收本次請求的資料，重複批次不重算筆數。
+local function receive(part, args)
+    local L = C.loading
+    if not L or args.sync ~= L.sync then return end
+    if part == "begin" then
+        L.header = args
+    elseif part == "done" then
+        L.footer = args
+    else
+        local items = L[part]
+        local count = part == "zones" and "zoneCount" or "vehicleCount"
+        for k, v in pairs(args.items) do
+            if not items[k] then L[count] = L[count] + 1 end
+            items[k] = v
         end
+    end
+    if L.header and L.footer and L.zoneCount == L.header.zones and L.vehicleCount == L.header.vehicles then
+        finishSnapshot(L.footer)
+    end
+end
+
+local function endLoad(args)
+    if not C.loading or args.sync ~= C.loading.sync then return false end
+    C.loading = nil
+    return true
+end
+
+local function accept(args)
+    seen(args.revision)
+    if args.revision > C.data.revision then
+        C.data.config, C.data.revision = args.config, args.revision
+        C.data.status, C.data.history = args.status, args.history
+        C.currentFor = nil
+    end
+    -- M.revert 寫的是差異的第一個值；反向比對可一併重播刪除和 false。
+    local draft = M.copy(C.data.config)
+    for _, change in ipairs(M.changes(C.draft, editStart)) do M.revert(draft, change) end
+    C.draft = draft
+    C.version = C.version + 1
+    C.draftBase = C.hasChanges() and args.revision or C.data.revision
+end
+
+C.handlers = {
+    begin = function(args) receive("begin", args) end,
+    zones = function(args) receive("zones", args) end,
+    vehicles = function(args) receive("vehicles", args) end,
+    done = function(args) receive("done", args) end,
+    applyResult = function(args)
+        if args.ok then
+            if not C.applying then return end
+            accept(args)
+        end
+        C.applying, editStart = nil, nil
+        if args.stale then seen(args.revision) end
+        syncStale()
         emit("applyResult", args)
         if args.ok then C.request() end
     end,
     changed = function(args)
-        if not C.data then return end
-        if args.ok then seen(args.revision) end
-        if args.ok and args.revision ~= C.data.revision then
-            if C.hasChanges() then
-                syncStale() -- 有未套用的編輯：只提示，不蓋掉
-                emit("stale", args)
-            else
+        if not C.data then
+            if args.ok and C.loading and args.revision > (C.latest or 0) then
+                seen(args.revision)
                 C.request()
             end
+            return
+        end
+        if args.ok then seen(args.revision) end
+        if args.ok and args.revision > C.data.revision then
+            syncStale()
+            -- 自己的 changed 可能比 applyResult 早到；由成功回覆統一重載一次。
+            if C.applying then return end
+            if C.hasChanges() then emit("stale", args)
+            else C.request() end
         elseif not args.ok and args.source == "file" then
             C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {} }
             emit("status", args)
         end
     end,
-    -- 重新載入被拒（面板開著時被拿掉權限）：快照不會來了，結束這次載入，不卡在「載入中」。
-    -- 已收到 begin 的載入是另一次獲准的請求（回覆之間沒有先後保證），不取消
+    loadFailed = function(args)
+        if endLoad(args) then emit("loadFailed", args) end
+    end,
     denied = function(args)
-        if args.cmd == "hello" and C.loading and not C.loading.sync then C.loading = nil end
-        if args.cmd == "apply" or args.cmd == "restore" then C.applying, C.sentVersion = nil, nil end
+        if args.cmd == "hello" and not endLoad(args) then return end
+        if args.cmd == "apply" or args.cmd == "restore" then C.applying, editStart = nil, nil end
         emit("denied", args)
     end,
     spawnResult = function(args) emit("spawnResult", args) end,
@@ -241,31 +254,27 @@ end
 function C.discard()
     if not C.data then return end
     local reload = C.latest ~= nil and C.latest ~= C.data.revision
-    C.replaceDraft = nil
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
+    if C.applying then editStart = C.data.config end
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
-    C.version = (C.version or 0) + 1
-    -- 套用途中放棄：回覆後的快照只在放棄後沒再編輯時取代草稿（不把放棄的舊設定留成反向變更）；
-    -- 放棄後又編輯就留著，連同撤回剛套用那筆一起列在確認清單，不默默丟掉新編輯
-    if C.sentVersion then C.sentVersion = C.version end
+    C.version = C.version + 1
     emit("draft")
     if reload then C.request() end
 end
 
 -- seen：確認覆寫時使用者看過的伺服器修訂號；nil（或非數字）時送 draftBase
 function C.apply(seen)
-    if not (C.data and C.draft) then return end
-    C.sentVersion = C.version
+    if not (C.data and C.draft) or C.applying or C.loading then return end
+    editStart = M.copy(C.draft)
     C.applying = true
-    C.send("apply", { base = tonumber(seen) or C.draftBase, config = C.draft })
+    C.send("apply", { base = tonumber(seen) or C.draftBase, config = editStart })
 end
 
--- 還原成功會以新快照取代草稿，有未套用的編輯時不送（面板同時停用按鈕並說明）
 function C.restore(revision)
-    if C.hasChanges() then return end
-    C.sentVersion = nil
+    if not C.data or C.applying or C.loading or C.stale or C.hasChanges() then return end
+    editStart = C.data.config
     C.applying = true
-    C.send("restore", { revision = revision })
+    C.send("restore", { revision = revision, base = C.data.revision })
 end
 
 -- 生成到身邊另要 ManipulateVehicle（同原版 /addvehicle）；按鈕停用只是方便，伺服器 N.canSpawn 每次重查
@@ -289,14 +298,37 @@ local function hasVehicles(eff, key)
     return false
 end
 
--- 草稿生效後這區一台都不生：清單空，也不改抽特殊車或燒毀車（M.build 的 implied；設定檔寫明的機率照用）。
--- 引擎用整數讀機率（rawgetInt 截去小數，VehicleType.java:96,128）；燒毀車改抽 normalburnt／specialburnt（:178-183），兩張都空就抽不到
-function C.spawnsNothing(zone)
+-- 生效表裡是否還有任何非空的特殊車區（VehicleType.specialVehicles；靠伺服器傳回的 base.zones[z].special 由 M.build 算出）
+local function hasAnySpecial(eff)
+    for _, z in pairs(eff) do
+        if z.special == true then return true end
+    end
+    return false
+end
+
+-- 草稿生效後這區的估算狀態：
+--   "normal"   = 自身清單有車，可照 M.stallChance 估算
+--   "none"     = 清單空，且不會改抽到任何有車的區（一定一台都不生，估算顯示 0%）
+--   "redirect" = 清單空，但設定檔明寫的燒毀車／特殊車機率會改抽到別區（抽到空清單還會中斷該塊停車區，無法用本區 spawnRate 估算）
+-- 引擎用整數讀機率（rawgetInt 截去小數，VehicleType.java:96,128）；
+-- 燒毀車先判（:178-185，>=100 就不會走特殊車），改抽 normalburnt／specialburnt；特殊車從 specialVehicles 抽（:191-193）。
+function C.spawnEstimateState(zone)
     local eff = C.effective()
     local z = eff and eff[zone]
-    if not z or hasVehicles(eff, zone) then return false end
-    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 then return false end
-    return math.floor(z.params.chanceToSpawnBurnt or 0) <= 0 or not (hasVehicles(eff, "normalburnt") or hasVehicles(eff, "specialburnt"))
+    if not z or hasVehicles(eff, zone) then return "normal" end
+    local burnt = math.floor(z.params.chanceToSpawnBurnt or 0)
+    if burnt > 0 and (hasVehicles(eff, "normalburnt") or hasVehicles(eff, "specialburnt")) then
+        return "redirect"
+    end
+    if burnt >= 100 then return "none" end
+    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 and hasAnySpecial(eff) then
+        return "redirect"
+    end
+    return "none"
+end
+
+function C.spawnsNothing(zone)
+    return C.spawnEstimateState(zone) == "none"
 end
 
 -- 草稿轉成 validate 結構才能交給 build；草稿只會由面板產生，驗證失敗代表程式錯
