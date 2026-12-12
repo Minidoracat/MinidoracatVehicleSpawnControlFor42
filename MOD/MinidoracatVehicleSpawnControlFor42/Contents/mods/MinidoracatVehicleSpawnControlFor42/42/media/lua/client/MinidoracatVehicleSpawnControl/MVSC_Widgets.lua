@@ -36,16 +36,20 @@ function W.card(el, x, y, w, h)
     U.border(el, x, y, w, h, { r = 1, g = 1, b = 1, a = 0.08 })
 end
 
+function W.badgeH()
+    return math.max(20, U.fontH(UIFont.Small) + 4)
+end
+
 -- 徽章：pill 形小標籤，一律「圖示或符號＋文字」，不只靠顏色；icon 可省略
 function W.badge(el, text, x, y, token, icon)
     local tw = getTextManager():MeasureStringX(UIFont.Small, text)
     local iw = (icon and ICONS) and 16 or 0
-    local h = 20
+    local h = W.badgeH()
     local c = U.COL[token or "textMuted"]
     U.fill(el, x, y, tw + 16 + iw, h, { r = c.r, g = c.g, b = c.b, a = 0.14 }, "pill")
     U.border(el, x, y, tw + 16 + iw, h, { r = c.r, g = c.g, b = c.b, a = 0.55 }, "pill")
-    if iw > 0 then W.icon(el, icon, x + 7, y + 4, 12, token or "textMuted") end
-    U.text(el, text, x + 8 + iw, y + math.floor((h - U.fontH()) / 2), token or "textMuted")
+    if iw > 0 then W.icon(el, icon, x + 7, y + math.floor((h - 12) / 2), 12, token or "textMuted") end
+    U.text(el, text, x + 8 + iw, y + math.floor((h - U.fontH(UIFont.Small)) / 2), token or "textMuted", UIFont.Small)
     return tw + 16 + iw
 end
 
@@ -449,7 +453,8 @@ function Search:prerender()
         U.text(self, "?", 11, math.floor((self.height - U.fontH()) / 2), "textMuted")
     end
     if self.entry:getText() == "" and not focused then
-        U.text(self, self.placeholder or "", 36, math.floor((self.height - U.fontH()) / 2), "textFaint")
+        local ph = U.fit(self.placeholder or "", math.max(0, self.width - 42), UIFont.Small)
+        U.text(self, ph, 36, math.floor((self.height - U.fontH(UIFont.Small)) / 2), "textFaint", UIFont.Small)
     end
 end
 
@@ -945,27 +950,30 @@ function Window:new(x, y, w, h, title)
     o.title = title
     o.background = false
     o.moveWithMouse = true
-    o.headerH = 48
+    o.headerH = math.max(48, U.fontH(UIFont.Medium) + 18)
     return o
 end
 
 function Window:createChildren()
-    self.closeBtn = W.button(self, self.width - 44, 10, 32, 28, "", self, self.close, "ghost", "close")
+    local cy = math.floor((self.headerH - 28) / 2)
+    self.closeBtn = W.button(self, self.width - 44, cy, 32, 28, "", self, self.close, "ghost", "close")
 end
 
 function Window:prerender()
     U.fill(self, 0, 0, self.width, self.height, { r = 0.075, g = 0.075, b = 0.085, a = 0.97 })
     U.border(self, 0, 0, self.width, self.height, { r = 1, g = 1, b = 1, a = 0.12 })
     local x = 18
-    if W.icon(self, "steeringwheel", x, 15, 20, "text") then x = x + 30 end
+    if W.icon(self, "steeringwheel", x, math.floor((self.headerH - 20) / 2), 20, "text") then x = x + 30 end
     U.text(self, self.title or "", x, math.floor((self.headerH - U.fontH(UIFont.Medium)) / 2), "text", UIFont.Medium)
     if self.badge then
+        local bh = W.badgeH()
+        local by = math.floor((self.headerH - bh) / 2)
         local bw = getTextManager():MeasureStringX(UIFont.Small, self.badge) + 16 + (ICONS and 22 or 0)
         local bx = self.width - 60 - bw
-        U.fill(self, bx, 14, bw, 20, { r = 1, g = 1, b = 1, a = 0.06 }, "pill")
+        U.fill(self, bx, by, bw, bh, { r = 1, g = 1, b = 1, a = 0.06 }, "pill")
         local tx = bx + 8
-        if W.icon(self, "shieldCheck", tx, 16, 16, "textMuted") then tx = tx + 22 end
-        U.text(self, self.badge, tx, 14 + math.floor((20 - U.fontH()) / 2), "textMuted")
+        if W.icon(self, "shieldCheck", tx, by + math.floor((bh - 16) / 2), 16, "textMuted") then tx = tx + 22 end
+        U.text(self, self.badge, tx, by + math.floor((bh - U.fontH(UIFont.Small)) / 2), "textMuted", UIFont.Small)
     end
 end
 

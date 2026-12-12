@@ -1398,8 +1398,8 @@ function Tab:renderSingle()
 
     if self.mode == "empty" then
         local drag = T("DragHint", nil, nil, nil, nil)
-        local dAvail = math.max(0, S.prevW - prevTitleW - 12)
-        U.textRight(self, U.fit(drag, dAvail, UIFont.Small), S.prevX + S.prevW, S.prevHeadY, "textFaint", UIFont.Small)
+        local dAvail = math.max(0, S.prevW - prevTitleW - 18)
+        U.textRight(self, U.fit(drag, dAvail, UIFont.Small), S.prevX + S.prevW - 6, S.prevHeadY, "textFaint", UIFont.Small)
         U.fill(self, sc:getX(), sc:getY(), sc.width, sc.height, sc.backgroundColor, "rect")
         U.border(self, sc:getX(), sc:getY(), sc.width, sc.height, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
         local pick = T("PickVehicle", nil, nil, nil, nil)
@@ -1425,8 +1425,8 @@ function Tab:renderSingle()
     -- 上卡左：3D 預覽或貼圖退回
     if self:showsTexture() then
         local peek = T("SkinPeek", tostring(self.skin + 1), tostring(#names), nil, nil)
-        U.textRight(self, U.fit(peek, math.max(0, S.prevW - prevTitleW - 12), UIFont.Small),
-            S.prevX + S.prevW, S.prevHeadY, "text", UIFont.Small)
+        U.textRight(self, U.fit(peek, math.max(0, S.prevW - prevTitleW - 18), UIFont.Small),
+            S.prevX + S.prevW - 6, S.prevHeadY, "text", UIFont.Small)
         U.fill(self, sc:getX(), sc:getY(), sc.width, sc.height, sc.backgroundColor, "rect")
         U.border(self, sc:getX(), sc:getY(), sc.width, sc.height, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
         local tex = names[self.skin + 1] and getTexture("media/textures/" .. names[self.skin + 1] .. ".png")
@@ -1437,9 +1437,9 @@ function Tab:renderSingle()
         end
     else
         local drag = T("DragHint", nil, nil, nil, nil)
-        local dAvail = math.max(0, S.prevW - prevTitleW - 12)
+        local dAvail = math.max(0, S.prevW - prevTitleW - 18)
         local fitDrag = U.fit(drag, dAvail, UIFont.Small)
-        U.textRight(self, fitDrag, S.prevX + S.prevW, S.prevHeadY, "textFaint", UIFont.Small)
+        U.textRight(self, fitDrag, S.prevX + S.prevW - 6, S.prevHeadY, "textFaint", UIFont.Small)
         if fitDrag ~= drag then self:addTipRect(S.prevX + prevTitleW + 8, S.prevHeadY, dAvail, FH, drag) end
     end
 

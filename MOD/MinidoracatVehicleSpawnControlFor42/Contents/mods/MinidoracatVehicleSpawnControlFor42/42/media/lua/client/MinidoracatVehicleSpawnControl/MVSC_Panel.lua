@@ -413,7 +413,7 @@ function Sync.drawLine(list, y, item)
     local w = W.rowBg(list, y, item, false)
     local fh = U.fontH(UIFont.Small)
     local h = list.itemheight
-    local mid = y + math.floor((h - 20) / 2)
+    local mid = y + math.floor((h - W.badgeH()) / 2)
     local ty = y + math.floor((h - fh) / 2)
     local token = d.kind == "error" and "errorText" or "textMuted"
     local icon = d.kind == "warning" and "warning" or (d.kind == "new" and "tag" or nil)
@@ -755,7 +755,7 @@ function Hist.drawRow(list, y, item)
     if badgeText then
         local bw = tm:MeasureStringX(UIFont.Small, badgeText) + 16
         local bx = w - 10 - bw
-        W.badge(list, badgeText, bx, y + padY + math.floor((fh - 20) / 2), "textMuted", nil)
+        W.badge(list, badgeText, bx, y + padY + math.floor((fh - W.badgeH()) / 2), "textMuted", nil)
         rightLimit = bx - 8
     end
     local revText = T("RevisionNum", tostring(e.revision), nil, nil, nil)

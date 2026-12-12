@@ -213,11 +213,12 @@ function Tab:layoutAll()
     if m.tableH < m.rowH * 2 then
         m = computeMetrics(self, true, false, false, false)
     end
+    -- 先把表列切單行與藏頂部提示，保留兩行批次列讓五顆按鈕標題可讀；仍不足 2 列（例展開更多參數）才壓單行
     if m.tableH < m.rowH * 2 then
-        m = computeMetrics(self, true, false, false, true)
+        m = computeMetrics(self, true, true, false, false)
     end
     if m.tableH < m.rowH * 2 then
-        m = computeMetrics(self, true, true, false, true)
+        m = computeMetrics(self, true, true, true, false)
     end
     if m.tableH < m.rowH * 2 then
         m = computeMetrics(self, true, true, true, true)
@@ -1127,7 +1128,7 @@ function Tab.drawZoneRow(list, y, item)
     if C.changedZones()[d.zone] then
         local bw = tm:MeasureStringX(UIFont.Small, T("Changed", nil, nil, nil, nil)) + 16
         right = right - 8 - bw
-        W.badge(list, T("Changed", nil, nil, nil, nil), right, y + math.floor((list.itemheight - 20) / 2), "textMuted", nil)
+        W.badge(list, T("Changed", nil, nil, nil, nil), right, y + math.floor((list.itemheight - W.badgeH()) / 2), "textMuted", nil)
     end
     U.text(list, U.fit(U.zoneLabel(d.zone), math.max(0, right - 28), UIFont.Small),
         20, y + math.floor((list.itemheight - fh) / 2), sel and "accent" or "text", UIFont.Small)
@@ -1166,7 +1167,7 @@ function Tab.drawVehicleRow(list, y, item)
     if v.new then
         local bx = c.vehX + tm:MeasureStringX(UIFont.Small, fitName) + 6
         if bx + 24 <= c.vehX + c.vehW then
-            W.badge(list, T("BadgeNew", nil, nil, nil, nil), bx, nameY + math.floor((fh - 20) / 2), "textMuted", "tag")
+            W.badge(list, T("BadgeNew", nil, nil, nil, nil), bx, nameY + math.floor((fh - W.badgeH()) / 2), "textMuted", "tag")
         end
     end
     if not tab.compactRow then
@@ -1186,7 +1187,7 @@ function Tab.drawVehicleRow(list, y, item)
         local mark = C.isEnabled(full) and T("MarkRemoved", nil, nil, nil, nil) or T("MarkDisabled", nil, nil, nil, nil)
         local bw = tm:MeasureStringX(UIFont.Small, mark) + 16
         local bx = math.max(c.effX, c.effX + c.effW - bw)
-        W.badge(list, mark, bx, y + math.floor((rh - 20) / 2), "textMuted", nil)
+        W.badge(list, mark, bx, y + math.floor((rh - W.badgeH()) / 2), "textMuted", nil)
     else
         local sm = C.multOf("sources", v.source)
         local vm = C.multOf("vehicles", full)
