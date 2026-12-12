@@ -514,6 +514,19 @@ do
                 "從未取得 writer：服主隨後換入同一份備份也不得回滾")
         end
 
+        local function retryBeforePoll()
+            bootFresh(rateJson(35))
+            local old = S.state.revision
+            local first = applyWithoutReadback(realWriter)
+            FS[S.CONFIG] = rateJson(35)
+            local retry = panelApply(rateJson(70))
+            advance(61000)
+            check(not first and retry and S.state.revision == old + 1 and FS[S.CONFIG] == rateJson(70)
+                and VehicleZoneDistribution.parkingstall.spawnRate == 70,
+                "成功重試相同內容後，不得在下次輪詢回滾已核准的設定")
+        end
+        retryBeforePoll()
+
         do
             bootFresh(rateJson(35))
             local old, n = S.state.revision, #S.history
