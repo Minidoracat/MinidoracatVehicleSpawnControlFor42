@@ -909,7 +909,10 @@ function P:onEvent(event, args)
         self.syncView:refresh()
         self.historyView:refresh()
         self:updateSyncBadge()
-        if self.review then self.review:refresh() end
+        if self.review then
+            self.review:refresh()
+            self:catchUpReview()
+        end
         if self.pendingReview then
             self.pendingReview = nil
             if #C.changes() > 0 then
@@ -922,10 +925,15 @@ function P:onEvent(event, args)
         self.vehicleTab:onDraft()
         self.zoneTab:onDraft()
         if self.review then self.review:refresh() end
+    elseif event == "loadDropped" then
+        self:catchUpReview()
     elseif event == "status" then
         self.syncView:refresh()
         self:updateSyncBadge()
     elseif event == "stale" then
+        -- 確認框的「目前」欄要是伺服器現值：重新載入（保留編輯），載入中確認框停用套用。
+        -- 已在載入就不重送（兩次請求的回覆會交錯），載入完還落後時由 loaded 再要一次
+        if self.review and not (C.applying or C.loading) then C.request() end
         if self.review then self.review:refresh() end
     elseif event == "applyResult" then
         if args.stale then
@@ -952,6 +960,12 @@ function P:onEvent(event, args)
         if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full), nil, nil, nil), 8000, false)
         else self:say(T(SPAWN_TEXT[args.reason] or "SpawnFailed", tostring(args.radius), nil, nil, nil), 8000, true) end
     end
+end
+
+-- 確認框開著時載入結束（含丟掉較舊的快照）：載入期間又有人套用（stale 時已在載入就不重送），
+-- 手上的快照仍落後就再要一次，「目前」欄才會是伺服器現值
+function P:catchUpReview()
+    if self.review and C.latest and C.data and C.data.revision < C.latest and not (C.applying or C.loading) then C.request() end
 end
 
 -- 維持「直接送出」語意（E2E 直接呼叫 panel:onApply()，確認框送 panel:onApply(shownRev)）

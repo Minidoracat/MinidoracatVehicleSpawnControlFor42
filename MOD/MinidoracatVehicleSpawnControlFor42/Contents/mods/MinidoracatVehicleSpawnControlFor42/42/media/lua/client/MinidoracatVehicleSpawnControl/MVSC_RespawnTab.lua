@@ -45,6 +45,7 @@ end
 -- 一般停車格每個車位有車的機率（照目前草稿與沙盒「車輛數量」）：說明 100% 是原版平均、不是每格補滿
 local function stallPercent()
     local rate = C.data and C.draft and C.data.base.zones.parkingstall and C.paramOf("parkingstall", "spawnRate") or nil
+    if rate and C.spawnsNothing("parkingstall") then return "0%" end
     return U.num(math.floor(M.stallChance(rate, SandboxVars and SandboxVars.CarSpawnRate) * 100 + 0.5)) .. "%"
 end
 

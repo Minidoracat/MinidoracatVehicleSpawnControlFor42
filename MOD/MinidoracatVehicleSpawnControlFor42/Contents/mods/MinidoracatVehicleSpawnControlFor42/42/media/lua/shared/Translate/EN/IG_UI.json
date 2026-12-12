@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "Enter a percentage (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1 is the vanilla average, not every spot; with current settings, regular spots have a car about %2 of the time.",
     "IGUI_MVSC_RespawnDensityTip": "100 means the vanilla average number of vehicles, not every spot. <LINE> With the current settings each regular parking spot has a car about %1 of the time. Spots are filled only up to that average, and cars already there count.",
-    "IGUI_MVSC_RespawnHint": "Takes effect when you press Apply changes. Brand-new areas are still filled by the game itself.",
+    "IGUI_MVSC_RespawnHint": "Takes effect once applied. Brand-new areas are still filled by the game itself.",
     "IGUI_MVSC_RespawnHours": "Refill after nobody was nearby for",
     "IGUI_MVSC_RespawnHoursDays": "%1 hours (%2 days)",
     "IGUI_MVSC_RespawnHoursPrompt": "Enter hours of real time (1-8760)",

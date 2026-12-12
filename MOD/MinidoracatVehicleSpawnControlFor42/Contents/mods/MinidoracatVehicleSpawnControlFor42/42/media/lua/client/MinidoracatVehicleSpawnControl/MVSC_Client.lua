@@ -12,7 +12,9 @@ C.draft = nil       -- raw 設定（與 config.json 同格式），面板編輯�
 C.draftBase = nil   -- 草稿是從哪個修訂開始編的；套用時送這個，伺服器才認得出編輯期間別人改過
 C.latest = nil      -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
 C.version = 0
-C.sentVersion = nil -- 套用送出當下的草稿版本；快照抵達時比對決定是否取代草稿（還原時為 nil）
+-- 套用送出當下的草稿版本。有值＝套用還沒回覆（快照只在和新設定相同時取代草稿）；回覆成功時轉進 replaceDraft.version。
+-- nil＝沒有進行中的套用（還原、套用被拒）。套用途中放棄時改記放棄後的版本：放棄後沒再編輯，回覆後的快照照常取代草稿
+C.sentVersion = nil
 C.applying = nil
 C.listeners = {}
 
@@ -73,6 +75,12 @@ local function localName(v, full)
 end
 
 local function finishSnapshot(args)
+    -- 比手上的快照舊（兩次重新載入的回覆反序抵達）：丟掉，不讓資料與「目前」欄退回舊修訂
+    if C.data and tonumber(args.revision) and tonumber(args.revision) < (tonumber(C.data.revision) or 0) then
+        C.loading = nil
+        emit("loadDropped", args) -- 載入結束但資料沒換：面板照樣檢查還落不落後
+        return
+    end
     local L = C.loading
     local base = { zones = {}, aliasOf = {} }
     for name, z in pairs(L.zones) do
@@ -95,10 +103,19 @@ local function finishSnapshot(args)
     -- 保留的草稿仍以舊修訂為基準（照樣提示過期）；套用送出到快照之間的編輯也保留，並改以剛套用的修訂為基準；
     -- 和新設定已經一樣就等於沒有編輯，換成新快照
     local rd = C.replaceDraft
-    C.replaceDraft = nil
+    local rev = tonumber(args.revision)
     local replace
-    if rd then
+    if rd and rd.revision and rev and rev < rd.revision then
+        -- 比剛套用的修訂舊的快照（較早的請求晚到）：留著 rd 等新快照，草稿不動
+        rd = nil
+        replace = false
+    elseif rd then
+        C.replaceDraft = nil
         replace = rd.version == nil or rd.version == C.version
+    elseif C.sentVersion then
+        -- 套用還沒回覆：草稿是送出的那份或之後的編輯，和舊快照比沒有差異也不代表沒有編輯，留著（和新快照一樣才換）。
+        -- 例外是套用途中放棄、之後沒再編輯（草稿等於舊快照、版本還是放棄當下的）：照常換成新快照
+        replace = not dirty and C.sentVersion == C.version
     else
         replace = not dirty
     end
@@ -107,7 +124,12 @@ local function finishSnapshot(args)
     elseif rd then
         C.draftBase = rd.revision
     end
-    C.version = (C.version or 0) + 1
+    -- 快照換了 data，effective 的快取靠版本失效，所以照樣遞增；草稿沒再被編輯時，等著比對的兩個版本號跟著前進，
+    -- 否則下一份快照會誤以為送出後改過草稿、不肯取代（別人在這之間套用時，自己套用過的設定會被當成未套用變更）
+    local v0 = C.version or 0
+    C.version = v0 + 1
+    if C.replaceDraft and C.replaceDraft.version == v0 then C.replaceDraft.version = C.version end
+    if C.sentVersion == v0 then C.sentVersion = C.version end
     syncStale()
     emit("loaded", args)
 end
@@ -159,7 +181,7 @@ C.handlers = {
     -- 已收到 begin 的載入是另一次獲准的請求（回覆之間沒有先後保證），不取消
     denied = function(args)
         if args.cmd == "hello" and C.loading and not C.loading.sync then C.loading = nil end
-        if args.cmd == "apply" or args.cmd == "restore" then C.applying = nil end
+        if args.cmd == "apply" or args.cmd == "restore" then C.applying, C.sentVersion = nil, nil end
         emit("denied", args)
     end,
     spawnResult = function(args) emit("spawnResult", args) end,
@@ -223,6 +245,9 @@ function C.discard()
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = (C.version or 0) + 1
+    -- 套用途中放棄：回覆後的快照只在放棄後沒再編輯時取代草稿（不把放棄的舊設定留成反向變更）；
+    -- 放棄後又編輯就留著，連同撤回剛套用那筆一起列在確認清單，不默默丟掉新編輯
+    if C.sentVersion then C.sentVersion = C.version end
     emit("draft")
     if reload then C.request() end
 end
@@ -253,6 +278,25 @@ end
 
 function C.spawn(full, skin)
     C.send("spawn", { full = full, skin = skin })
+end
+
+-- key 是引擎查的區名；被 MOD 併成別名時 effective 只有正式名的鍵
+local function hasVehicles(eff, key)
+    local z = eff[C.data.base.aliasOf[key] or key]
+    if z then
+        for _ in pairs(z.vehicles) do return true end
+    end
+    return false
+end
+
+-- 草稿生效後這區一台都不生：清單空，也不改抽特殊車或燒毀車（M.build 的 implied；設定檔寫明的機率照用）。
+-- 引擎用整數讀機率（rawgetInt 截去小數，VehicleType.java:96,128）；燒毀車改抽 normalburnt／specialburnt（:178-183），兩張都空就抽不到
+function C.spawnsNothing(zone)
+    local eff = C.effective()
+    local z = eff and eff[zone]
+    if not z or hasVehicles(eff, zone) then return false end
+    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 then return false end
+    return math.floor(z.params.chanceToSpawnBurnt or 0) <= 0 or not (hasVehicles(eff, "normalburnt") or hasVehicles(eff, "specialburnt"))
 end
 
 -- 草稿轉成 validate 結構才能交給 build；草稿只會由面板產生，驗證失敗代表程式錯

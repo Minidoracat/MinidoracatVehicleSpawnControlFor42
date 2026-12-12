@@ -400,6 +400,9 @@ end
 
 -- 6 欄（勾選＋車款／腳本名＋來源＋區域權重＋有效權重＋占比＋箭頭）欄座標；表頭與列共用
 function Tab:tableCols(w)
+    -- 每列都會呼叫（原版清單每幀對所有列 doDrawItem）；結果只看寬度與字級，量字只在兩者變了才重做
+    local fh = U.fontH(UIFont.Small)
+    if self._colsW == w and self._colsFh == fh then return self._cols end
     local tm = getTextManager()
     local gap = 10
     local avail = math.max(120, w - CHK - ARROW)
@@ -436,13 +439,15 @@ function Tab:tableCols(w)
     local wtX = srcX + srcW + gap
     local effX = wtX + wtW + gap
     local shareX = effX + effW + gap
-    return {
+    self._colsW, self._colsFh = w, fh
+    self._cols = {
         vehX = x0, vehW = vehW,
         srcX = srcX, srcW = srcW,
         wtX = wtX, wtW = wtW,
         effX = effX, effW = effW,
         shareX = shareX, shareW = shareW,
     }
+    return self._cols
 end
 
 -- ---------------------------------------------------------------- 資料
@@ -574,12 +579,17 @@ function Tab:onZone(item)
     self:rebuildTable()
 end
 
+-- 畫面上的百分比換成設定值：引擎用 rawgetInt 讀機率（VehicleType.java:88-101），整數欄位取整才和實際一致；
+-- 車況（scale ~= 1）保留兩位小數
+local function paramValue(p, shown)
+    if p.scale == 1 then return math.floor(shown + 0.5) end
+    return math.floor(shown / p.scale * 100 + 0.5) / 100
+end
+
 function Tab:onParam(value, slider)
     if not self.zone then return end
     local p = slider.param
-    local v = value / p.scale
-    if p.scale ~= 1 then v = math.floor(v * 100 + 0.5) / 100 end
-    C.setParam(self.zone, p.key, v)
+    C.setParam(self.zone, p.key, paramValue(p, value))
 end
 
 function Tab:onEditParam(button)
@@ -587,18 +597,17 @@ function Tab:onEditParam(button)
     local p = button.param
     local zone = self.zone
     local cur = (C.paramOf(zone, p.key) or 0) * p.scale
+    local init = U.numInput(cur)
     W.dialog({
         title = T(p.label, nil, nil, nil, nil),
         message = T("ZoneParamPrompt", tostring(p.max), nil, nil, nil),
-        input = U.num(cur),
+        input = init,
         confirm = T("Ok", nil, nil, nil, nil),
         onConfirm = function(text)
+            if text == init then return end -- 沒改就不寫（設定檔明寫的值照留）
             local n = tonumber(text)
             if not n then return end
-            n = math.max(0, math.min(p.max, n))
-            local v = n / p.scale
-            if p.scale ~= 1 then v = math.floor(v * 100 + 0.5) / 100 end
-            C.setParam(zone, p.key, v)
+            C.setParam(zone, p.key, paramValue(p, math.max(0, math.min(p.max, n))))
         end,
     })
 end
@@ -951,7 +960,8 @@ function Tab:drawSpawnSettings(ix, tm, FH)
     if not NO_ESTIMATE_ZONES[self.zone] then
         local rate = SandboxVars and SandboxVars.CarSpawnRate or 4
         local rateLabel = getTextOrNull("Sandbox_CarSpawnRate_option" .. tostring(rate)) or tostring(rate)
-        local est = math.floor(M.stallChance(C.paramOf(self.zone, "spawnRate"), rate) * 100 + 0.5)
+        local est = C.spawnsNothing(self.zone) and 0
+            or math.floor(M.stallChance(C.paramOf(self.zone, "spawnRate"), rate) * 100 + 0.5)
         local fullEst = T("ZoneSandboxEst", rateLabel, tostring(est) .. "%", nil, nil)
         local estW = math.max(0, self.moreBtn:getX() - ix - 8)
         local fitEst = U.fit(fullEst, estW, UIFont.Small)

@@ -134,7 +134,7 @@
     "IGUI_MVSC_RespawnDensityPrompt": "Prozentwert eingeben (10-100)",
     "IGUI_MVSC_RespawnDensitySub": "%1 ist der Basisspiel-Durchschnitt, nicht jeder Platz; aktuell hat ein normaler Parkplatz zu ca. %2 ein Fahrzeug.",
     "IGUI_MVSC_RespawnDensityTip": "100 bedeutet die durchschnittliche Fahrzeuganzahl des Basisspiels, nicht jeder Platz. <LINE> Mit den aktuellen Einstellungen steht auf jedem normalen Parkplatz etwa %1 der Zeit ein Auto. Plätze werden nur bis zu diesem Durchschnitt gefüllt, und bereits vorhandene Autos zählen mit.",
-    "IGUI_MVSC_RespawnHint": "Wirkt, sobald du Änderungen anwenden nutzt. Völlig neue Gebiete füllt weiterhin das Spiel selbst.",
+    "IGUI_MVSC_RespawnHint": "Wirkt nach dem Anwenden. Völlig neue Gebiete füllt weiterhin das Spiel selbst.",
     "IGUI_MVSC_RespawnHours": "Auffüllen, nachdem so lange niemand in der Nähe war",
     "IGUI_MVSC_RespawnHoursDays": "%1 Std. (%2 Tage)",
     "IGUI_MVSC_RespawnHoursPrompt": "Stunden in Echtzeit eingeben (1-8760)",
