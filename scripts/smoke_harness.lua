@@ -729,7 +729,8 @@ do
     check(num(1.999) == "2" and num(0.004) == "<0.01" and num(0) == "0" and num(0.5) == "0.5" and num(100.001) == "100"
         and num(1.25) == "1.25", "U.num：不留尾端小數點，四捨五入成 0 的正數寫 <0.01")
     check(M.UI.numInput(0.001) == "0.001" and M.UI.numInput(16) == "16" and tonumber(M.UI.numInput(0.004)) == 0.004
-        and M.UI.numInput(0.0000001) == "0.0000001", "輸入框初值讀得回原值（不用 <0.01，極小正數不縮成 0）")
+        and M.UI.numInput(0.0000001) == "0.0000001" and M.UI.numInput(1.1 * 100) == "110",
+        "輸入框初值讀得回原值（不用 <0.01，極小正數不縮成 0，浮點誤差不顯示成一長串）")
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 5)
     check(not Cl.spawnsNothing("parkingstall"), "清單空但明寫特殊車機率時仍會生車")
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 0.5)

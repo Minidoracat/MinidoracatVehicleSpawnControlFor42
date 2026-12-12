@@ -75,14 +75,14 @@ function U.num(v)
     return s
 end
 
--- 輸入框的初值：要能被 tonumber 讀回原值（不用 U.num 的 "<0.01"）；呼叫端靠「文字沒改」判斷原樣確認，
--- 所以極小的正數不能縮成 "0"：從 6 位小數往上加，直到讀回等於原值（最多 15 位）
+-- 輸入框的初值：讀得回的數字（不用 U.num 的 "<0.01"），小數留到 6 位。呼叫端靠「文字沒改」判斷原樣確認、不寫回，
+-- 所以不必讀回原值（1.1 * 100 這類浮點誤差照樣顯示 110），只是極小的正數不能縮成 "0"：那時往上加位數（最多 15 位）
 function U.numInput(v)
     if v == math.floor(v) then return tostring(math.floor(v)) end
     local s
     for p = 6, 15 do
         s = string.format("%." .. p .. "f", v):gsub("0+$", ""):gsub("%.$", "")
-        if tonumber(s) == v then return s end
+        if tonumber(s) ~= 0 then return s end
     end
     return s
 end

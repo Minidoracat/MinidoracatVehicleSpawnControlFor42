@@ -909,10 +909,7 @@ function P:onEvent(event, args)
         self.syncView:refresh()
         self.historyView:refresh()
         self:updateSyncBadge()
-        if self.review then
-            self.review:refresh()
-            self:catchUpReview()
-        end
+        if self.review then self.review:refresh() end
         if self.pendingReview then
             self.pendingReview = nil
             if #C.changes() > 0 then
@@ -921,6 +918,8 @@ function P:onEvent(event, args)
                 self:say(T("ReviewNoChangesLeft", nil, nil, nil, nil), 6000, false)
             end
         end
+        -- 放在開框之後：等快照才開的確認框，開的當下快照可能已經落後（stale 時框還沒開、沒重送）
+        self:catchUpReview()
     elseif event == "draft" then
         self.vehicleTab:onDraft()
         self.zoneTab:onDraft()
