@@ -217,7 +217,6 @@
     "IGUI_MVSC_SpawnTip": "Cherche un emplacement libre près de vous et y place le modèle de l'aperçu avec la peinture choisie. Le véhicule est entièrement réparé et la clé est sur le contact.",
     "IGUI_MVSC_SpawnUpstairs": "Placez-vous au rez-de-chaussée pour faire apparaître un véhicule.",
     "IGUI_MVSC_StaleNotice": "Le serveur est passé à la révision %1 pendant votre modification. Appliquez pour écraser, ou abandonnez pour recharger.",
-    "IGUI_MVSC_StaleTitle": "Réglages modifiés sur le serveur",
     "IGUI_MVSC_StatusDisabled": "Désactivé partout",
     "IGUI_MVSC_SummaryN": "%1 (%2 changements)",
     "IGUI_MVSC_SyncCardCatalogDesc": "Lecture seule. Noms complets des scripts et zones ; sensible à la casse.",

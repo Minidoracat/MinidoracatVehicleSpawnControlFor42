@@ -217,7 +217,6 @@
     "IGUI_MVSC_SpawnTip": "Finds an open spot near you and places the previewed model with the selected paint. The vehicle is fully repaired and the key is in the ignition.",
     "IGUI_MVSC_SpawnUpstairs": "Stand on the ground floor to spawn a vehicle.",
     "IGUI_MVSC_StaleNotice": "The server moved to revision %1 while you were editing. Apply to overwrite, or discard to reload.",
-    "IGUI_MVSC_StaleTitle": "Settings changed on the server",
     "IGUI_MVSC_StatusDisabled": "Disabled everywhere",
     "IGUI_MVSC_SummaryN": "%1 (%2 changes)",
     "IGUI_MVSC_SyncCardCatalogDesc": "Read-only. Full script and zone names; case-sensitive.",

@@ -217,7 +217,6 @@
     "IGUI_MVSC_SpawnTip": "Yakınınızda boş bir yer bulur ve önizlemedeki modeli seçili boyayla oraya koyar. Araç tamamen onarılmış olur, anahtar kontaktadır.",
     "IGUI_MVSC_SpawnUpstairs": "Araç oluşturmak için zemin katta durun.",
     "IGUI_MVSC_StaleNotice": "Siz düzenlerken sunucu %1 numaralı revizyona geçti. Üzerine yazmak için uygulayın, yeniden yüklemek için atın.",
-    "IGUI_MVSC_StaleTitle": "Sunucuda ayarlar değişti",
     "IGUI_MVSC_StatusDisabled": "Her yerde devre dışı",
     "IGUI_MVSC_SummaryN": "%1 (%2 değişiklik)",
     "IGUI_MVSC_SyncCardCatalogDesc": "Salt okunur. Tam betik ve bölge adları; büyük/küçük harf duyarlı.",
