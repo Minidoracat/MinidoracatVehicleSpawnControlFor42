@@ -20,7 +20,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] Singleplayer: right-click the ground and choose "Vehicle Spawn Control".
 [/list]
 [*] [b]Make changes[/b]: on the Vehicles or Zones tab.
-[*] [b]Apply[/b]: press "Apply changes". Areas generated from then on follow the new settings; vehicles already in the world stay as they are.
+[*] [b]Apply[/b]: press "Review and apply (N)" at the bottom. The review lists each change with its current and new value, lets you undo single items, and applies when you press "Apply N changes". Areas generated from then on follow the new settings; vehicles already in the world stay as they are.
 [/olist]
 {{img:05-pending-changes-en.jpg}}
 [list]
@@ -41,14 +41,14 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [h3]Spawn amount[/h3]
 [list]
 [*] [b]Per-slot spawn chance[/b]: set on the Zones tab; it decides how many of the zone's parking slots get a vehicle.
-[*] [b]Other odds and condition[/b]: you can also change the odds of normal, burnt and special vehicles, part damage, keys, and the vehicle condition.
+[*] [b]Other odds and condition[/b]: you can also change the odds of normal, burnt and special vehicles and the vehicle condition; the key and part damage odds are under "More settings".
 [*] [b]Sandbox "Vehicle Spawn Rate"[/b]: still applies on top of the per-slot chance; the panel shows the current sandbox value.
 [/list]
 [h3]Vehicle mix[/h3]
 [list]
 [*] [b]Pack multiplier[/b]: on the Vehicles tab, pick a source (vanilla or a mod) to make all of its vehicles more or less common in every zone at once; 0 disables the whole pack.
 [*] [b]Per-vehicle multiplier and disable[/b]: pick a vehicle to set its all-zones multiplier, or disable it everywhere.
-[*] [b]Zone weights[/b]: on the Zones tab, change each vehicle's weight in a zone, or add a vehicle to a zone that never had it; weight 0 removes it from that zone.
+[*] [b]Zone weights[/b]: on the Zones tab, change each vehicle's weight in a zone, or use "Add vehicle..." to search for any vehicle and add it to a zone that never had it; weight 0 removes it from that zone.
 [*] [b]Disabling a whole zone[/b]: when every vehicle in a zone is removed or disabled, the zone spawns nothing at all (no normal, special or burnt vehicles instead), and other zones no longer lose vehicles because of it; the panel shows 0% special and burnt odds for that zone. Odds you set for that zone yourself still apply.
 [*] [b]Spawn paint[/b]: choose which paint job a vehicle uses when it spawns in a zone, or keep it random.
 [/list]
@@ -56,7 +56,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [list]
 [*] [b]Effective weight[/b] = zone weight × vehicle multiplier × source multiplier.
 [*] [b]Relative within a zone[/b]: lowering one source raises everyone else's share, but the zone's total number of vehicles stays the same (the per-slot spawn chance sets the total).
-[*] [b]Original share[/b]: when a share differs from the original, the original share is shown next to it, so you can see how much you changed.
+[*] [b]Current -> new[/b]: the share column shows the share now in effect on the server and the share after your edits (for example "17.8% -> 9.4%"); unchanged rows show one value. Hover to see the vanilla share.
 [/list]
 === 🧰 3D preview & paint swatches
 {{img:01-vehicle-preview-en.jpg}}
@@ -93,7 +93,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [/list]
 === 🧰 Spawn near me
 [list]
-[*] [b]Where[/b]: with exactly one vehicle selected on the Vehicles tab, "Spawn near me" sits at the bottom of the middle column (the same spot shows "Clear selection" when several vehicles are selected).
+[*] [b]Where[/b]: with exactly one vehicle selected on the Vehicles tab, "Spawn near me" sits to the right of the 3D preview.
 [*] [b]What spawns[/b]: the previewed model with the paint swatch you picked; the color is random as usual. Vanilla spawning swaps some models, such as the mural vans and police cars, for a local version; this button does not, so you get exactly the model you picked.
 [*] [b]Condition[/b]: the same as the vanilla admin /addvehicle: every part installed and fully repaired, a full gas tank and battery, the key in the ignition and the driver's door unlocked.
 [*] [b]Where it goes[/b]: the mod searches outward from you ring by ring, up to 12 tiles away, and uses the first open outdoor spot that fits the whole vehicle. It never goes indoors, across walls, fences, doors, windows, garage doors or stairs, onto another vehicle or right next to you; clicking several times does not stack new vehicles on the one just placed.
@@ -106,9 +106,10 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [h3]Vehicle list[/h3]
 [list]
 [*] [b]Multi-select[/b]: Ctrl adds, Shift selects a range, the checkbox selects all.
-[*] [b]Batch actions[/b]: with two or more selected, the right column turns into batch actions:
+[*] [b]Selected vehicles[/b]: with two or more selected, the middle lists them; remove single ones, or press "Clear selection".
+[*] [b]Batch actions[/b]: the right side turns into batch actions:
 [list]
-[*] Set a multiplier
+[*] Set a multiplier (one click for x0.5, x1 or x2)
 [*] Add to or remove from zones
 [*] Disable or enable in every zone
 [/list]
@@ -131,7 +132,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 {{img:07-parking-refill-en.jpg}}
 Vanilla only spawns vehicles the first time an area generates: once players drive cars away, wreck them or strip them, that spot stays empty. With refill on, parking lots, driveways and other vehicle spots that players have visited but nobody has been near for a long time slowly get back the vanilla average number of vehicles.
 [list]
-[*] [b]Turning it on[/b]: on panel page 3 "Refill", press "On" and then "Apply changes", or add respawn to config.json (see "config.json fields"). No server restart needed.
+[*] [b]Turning it on[/b]: on panel page 3 "Refill", turn on the switch and confirm with "Review and apply" at the bottom, or add respawn to config.json (see "config.json fields"). No server restart needed.
 [*] [b]How long nobody must be there[/b]: 168 hours (7 days) by default, in real time, whatever the day length is; time with the server shut down or paused while empty also counts. A lot is refilled only if it had been empty that long before players came near this time, and only once per visit.
 [*] [b]How many vehicles[/b]: each block (64×64 tiles) is filled up to the vanilla average, counting the cars already there, so not every spot gets a car. For example, at the default sandbox Vehicle Spawn Rate a regular parking spot has a car about 17% of the time, so 10 spots get 1 or 2 cars. "Refill up to this share" can be set from 10% to 100% of the vanilla average.
 [*] [b]Which spots[/b]: every place where the game parks vehicles in stalls, such as parking lots, house driveways, police and fire stations, farms, junkyards and company lots, each drawing from that zone's spawn list. Traffic jams and crash scenes on roads are not stall spawns and are never refilled.
@@ -173,7 +174,7 @@ The files live in the Zomboid folder under [b]Lua/MinidoracatVehicleSpawnControl
 [*] [b]How often[/b]: config.json is checked once a minute and only re-read when its content changed; a valid file is applied and status.json is updated.
 [*] [b]PauseEmpty[/b]: if this server option is on (the default), nothing is checked while no player is online; it waits until someone joins.
 [*] [b]Mistakes[/b]: a mistake rejects the whole file and keeps the settings that were already in effect; status.json and the panel's Config file tab show the line or field and how to fix it.
-[*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), you are asked before your changes overwrite theirs; discarding reloads their settings.
+[*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), the review marks your view as out of date and the "Current" column switches to the server's new values; only "Overwrite and apply" replaces their changes, and discarding reloads their settings.
 [/list]
 === ⚙️ config.json fields
 [code]
