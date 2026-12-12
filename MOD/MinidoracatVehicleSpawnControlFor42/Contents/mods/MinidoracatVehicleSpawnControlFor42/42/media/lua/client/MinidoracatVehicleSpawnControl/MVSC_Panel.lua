@@ -112,9 +112,9 @@ function Sync:calcLeftLayout(compact, leftW)
     local maxOptW = math.max(tm:MeasureStringX(UIFont.Small, keepTxt), tm:MeasureStringX(UIFont.Small, disTxt))
     local lblW = tm:MeasureStringX(UIFont.Small, polLbl)
     L.policyLabelFull = polLbl
-    L.menuW = math.min(iw, math.max(180, maxOptW + 44))
-    if lblW + 12 + maxOptW + 38 <= iw then
-        local ddW = maxOptW + 38
+    L.menuW = math.min(iw, math.max(180, maxOptW + 48))
+    if lblW + 12 + maxOptW + 48 <= iw then
+        local ddW = maxOptW + 48
         L.policyLabelY = y + math.floor((ch - fh) / 2)
         L.policyLabelW = iw - ddW - 10
         L.ddX, L.ddY, L.ddW = leftW - pad - ddW, y, ddW

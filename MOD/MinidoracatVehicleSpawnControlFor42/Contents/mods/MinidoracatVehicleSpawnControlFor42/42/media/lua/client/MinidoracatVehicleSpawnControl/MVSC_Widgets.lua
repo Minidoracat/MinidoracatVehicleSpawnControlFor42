@@ -1125,9 +1125,16 @@ function W.tip(owner, text)
     end
 end
 
--- 執行中改清單位置與高度：原版捲軸在建立時就定了高度，要一起改
+-- 執行中改清單位置與高度：原版捲軸建立時 anchorBottom=true，setHeight 只標記 resizeDirty，
+-- 若直接改 vscroll:setHeight(h)，下一幀 Java onResize 會把 dify 再加一次讓捲軸高度加倍（UIElement.java:1407-1409,1662-1666）；
+-- 這裡先呼叫 javaObject:onResize() 結清 dify，再精準對齊捲軸座標與高度
 function W.placeList(list, y, h)
     list:setY(y)
     list:setHeight(h)
-    if list.vscroll then list.vscroll:setHeight(h) end
+    if list.javaObject then list.javaObject:onResize() end
+    if list.vscroll then
+        list.vscroll:setY(0)
+        list.vscroll:setHeight(h)
+        list.vscroll:setX(list.width - list.vscroll.width)
+    end
 end

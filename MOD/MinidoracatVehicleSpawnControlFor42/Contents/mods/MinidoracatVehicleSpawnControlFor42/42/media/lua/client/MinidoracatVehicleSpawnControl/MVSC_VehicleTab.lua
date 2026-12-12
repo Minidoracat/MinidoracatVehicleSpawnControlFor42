@@ -1961,14 +1961,15 @@ function Row:prerender()
     local basePct = U.pct(C.baseShare(self.zone, full) * 100)
     local leftFull = T("VehShareCurArrow", curPct, nil, nil, nil)
     local rightFull = T("VehShareDraft", draftPct, nil, nil, nil)
-    local lwFull = tm:MeasureStringX(UIFont.Small, leftFull)
+    -- AngelCodeFont.getWidth(xadvance=false) 對尾端空白只加 charDef.width=0（AngelCodeFont.java:302-306），手動補 5px 讓箭頭與草稿不黏連
+    local lwFull = tm:MeasureStringX(UIFont.Small, leftFull) + 5
     local rwFull = tm:MeasureStringX(UIFont.Small, rightFull)
     if lwFull + rwFull <= cols[4].w - 2 then
         U.text(self, leftFull, cols[4].x, mid, "textMuted", UIFont.Small)
         U.text(self, rightFull, cols[4].x + lwFull, mid, "text", UIFont.Small)
     else
         local leftShort = T("VehShareShortArrow", curPct, nil, nil, nil)
-        local lwShort = tm:MeasureStringX(UIFont.Small, leftShort)
+        local lwShort = tm:MeasureStringX(UIFont.Small, leftShort) + 5
         local maxShareW = math.max(0, cols[4].w - 2)
         if lwShort < maxShareW - 14 then
             U.text(self, leftShort, cols[4].x, mid, "textMuted", UIFont.Small)

@@ -299,9 +299,9 @@ function Tab:layoutAll()
         sl:setVisible(visible)
     end
 
-    -- 沙盒估計行右側的「更多參數」ghost 鈕（收合 chevronRight、展開 chevronDown）
+    -- 沙盒估計行右側的「更多參數」ghost 鈕（收合 chevronRight、展開 chevronDown）；trailIcon 左右共扣 42px
     local moreW = math.min(math.floor(m.leftW * 0.46),
-        tm:MeasureStringX(UIFont.Small, T("ZoneMoreParams", nil, nil, nil, nil)) + 36)
+        tm:MeasureStringX(UIFont.Small, T("ZoneMoreParams", nil, nil, nil, nil)) + 48)
     self.moreBtn:setX(m.ix + m.leftW - moreW)
     self.moreBtn:setY(self.estY)
     self.moreBtn:setWidth(moreW)
@@ -405,7 +405,7 @@ function Tab:tableCols(w)
     local shareW = math.max(
         tm:MeasureStringX(UIFont.Small, T("ZoneColShare", nil, nil, nil, nil)),
         tm:MeasureStringX(UIFont.Small, T("ZoneShareFrom", "100.0%", nil, nil, nil) .. "100.0%")
-    ) + 8
+    ) + 14
     local effW = math.max(
         tm:MeasureStringX(UIFont.Small, T("ZoneColEffWeight", nil, nil, nil, nil)),
         tm:MeasureStringX(UIFont.Small, T("ZoneEffSrcMult", "999", "x0.5", nil, nil)),
@@ -1204,9 +1204,11 @@ function Tab.drawVehicleRow(list, y, item)
     if curStr ~= draftStr then
         local draftW = tm:MeasureStringX(UIFont.Small, draftFit)
         local fromStr = T("ZoneShareFrom", curStr, nil, nil, nil)
-        local fromAvail = c.shareW - draftW
+        -- AngelCodeFont.getWidth(xadvance=false) 對尾端空白只加 charDef.width=0（AngelCodeFont.java:302-306），手動補間距
+        local gapW = 5
+        local fromAvail = c.shareW - draftW - gapW
         if fromAvail > 16 then
-            U.textRight(list, U.fit(fromStr, fromAvail, UIFont.Small), shareRight - draftW, mid, "textMuted", UIFont.Small)
+            U.textRight(list, U.fit(fromStr, fromAvail, UIFont.Small), shareRight - draftW - gapW, mid, "textMuted", UIFont.Small)
         end
     end
 
