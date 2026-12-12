@@ -56,12 +56,13 @@ end
 -- ---------------------------------------------------------------- 按鈕
 -- style: "primary"（琥珀填色，每個視圖一顆）｜"secondary"（well＋框）｜"ghost"（無框，懸停出底）｜"danger"（紅框紅字，只給破壞性操作）
 --        "value"（數值框：well 底＋細框）｜"chip"（pill 形，active 用琥珀框字）
--- 選用第 11 參數（...）為 trailIcon：尾端圖示名（也可事後直接設 btn.trailIcon）
+-- 選用參數（...）依序為 icon、trailIcon：前端與尾端圖示名（也可事後直接設 btn.trailIcon）。
+-- 用 ... 接而不寫成固定參數：vararg 函式剩下的固定參數 Kahlua 不補 nil，少傳會收到殘值（pz-family-docs pitfalls.md）
 MVSC_Button = ISButton:derive("MVSC_Button")
 local Button = MVSC_Button
 
-function W.button(parent, x, y, w, h, title, target, fn, style, icon, ...)
-    local trailIcon = ...
+function W.button(parent, x, y, w, h, title, target, fn, style, ...)
+    local icon, trailIcon = ...
     local b = Button:new(x, y, w, h, title, target, fn)
     -- 原版 ISButton:new 在字比寬度長時自己撐寬（ISButton.lua:493-494），並排的按鈕就會互相蓋住；
     -- 維持呼叫端給的寬度，render 截字並用滑鼠提示顯示全文
