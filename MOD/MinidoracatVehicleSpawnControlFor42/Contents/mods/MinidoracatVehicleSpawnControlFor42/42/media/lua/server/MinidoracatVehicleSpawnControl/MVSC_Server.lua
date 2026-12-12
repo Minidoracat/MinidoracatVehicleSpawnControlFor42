@@ -359,14 +359,18 @@ function S.changesFrom(source, cfg)
 end
 
 -- 寫入 config.json 失敗或 writeLive 失敗時，復原前先再讀確認磁碟仍是本次寫入內容或其截斷前綴才回寫；
--- 外部已換入其他內容或讀不到（nil）時不覆蓋也不改 S.lastText，讓下輪 S.poll() 讀取新檔。
+-- 無法確認歸屬時先隔離；恢復可讀後不可把被拒的整份寫入當成服主的新修訂。
+local pendingRestore
 local function restoreConfigFile(prevDisk, prevLastText, expected)
     local before = S.readText(S.CONFIG)
-    if before ~= nil and before == prevDisk then return true end
+    if before == nil then
+        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected }
+        print(M.LOG .. "cannot read " .. S.CONFIG .. " for recovery; will check on next poll")
+        return false
+    end
+    if before == prevDisk then return true end
     if not isOwnOrPrefix(before, expected) then
-        if before ~= prevDisk or cacheFileExists(S.CONFIG) then
-            print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally or unreadable")
-        end
+        print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally")
         return false
     end
     local fallback
@@ -383,7 +387,9 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
     end
     local cur = readBack
     if cur == nil then cur = S.readText(S.CONFIG) end
-    if isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, normalizeText(fallback)) then
+    if cur == nil then
+        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected }
+    elseif isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, normalizeText(fallback)) then
         S.lastText = cur
     else
         S.lastText = prevLastText
@@ -452,7 +458,10 @@ function S.applyText(text, source, opts)
         end
         error(errLive, 0)
     end
-    if wroteConfig then S.lastText = writtenReadBack end
+    if wroteConfig then
+        pendingRestore = nil
+        S.lastText = writtenReadBack
+    end
     S.cfg = cfg
     if not unchanged then S.state.revision = S.state.revision + 1 end
     if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
@@ -563,15 +572,6 @@ end
 function S.init()
     if S.base then return end
     S.nextPoll = getTimestampMs() + S.POLL_MS
-    -- getFileReader 在檔案不存在及讀取失敗時都可能回 nil。不能因此用初始值蓋掉原檔。
-    local text = S.readText(S.CONFIG)
-    local stateText = S.readText(S.STATE)
-    local historyText = S.readText(S.HISTORY)
-    if (not text and cacheFileExists(S.CONFIG)) or (not stateText and cacheFileExists(S.STATE))
-        or (not historyText and cacheFileExists(S.HISTORY)) then
-        print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
-        return
-    end
     if bootBaseDist ~= VehicleZoneDistribution then bootBase = nil end
     if not bootBase then
         addLowercaseAliases(VehicleZoneDistribution)
@@ -588,6 +588,16 @@ function S.init()
     local catalog = S.collectScripts()
     local scripts = {}
     for full in pairs(catalog) do scripts[full] = true end
+    -- 拍快照、列舉車款期間服主可能剛部署檔案；讀不到既有檔不等於沒有檔案。
+    local stateText = S.readText(S.STATE)
+    local historyText = S.readText(S.HISTORY)
+    local text = S.readText(S.CONFIG)
+    if (not text and cacheFileExists(S.CONFIG)) or (not stateText and cacheFileExists(S.STATE))
+        or (not historyText and cacheFileExists(S.HISTORY)) then
+        print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
+        return
+    end
+    pendingRestore = nil
     S.state = loadState(stateText)
     S.history = loadHistory(historyText)
     for _, e in ipairs(S.history) do
@@ -610,7 +620,16 @@ end
 
 function S.poll()
     local text = S.readText(S.CONFIG)
-    if text == nil or text == S.lastText then return end
+    if text == nil then return end
+    if pendingRestore then
+        local old = pendingRestore
+        pendingRestore = nil
+        if isOwnOrPrefix(text, old.expected) then
+            restoreConfigFile(old.disk, old.lastText, old.expected)
+            return
+        end
+    end
+    if text == S.lastText then return end
     S.applyText(text, "file", nil)
     S.lastText = text
 end

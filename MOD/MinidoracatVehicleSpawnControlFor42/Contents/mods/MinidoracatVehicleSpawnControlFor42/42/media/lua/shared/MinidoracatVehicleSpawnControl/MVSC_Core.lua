@@ -141,7 +141,7 @@ end
 local function isObject(v) return type(v) == "table" and v ~= M.JSON_NULL end
 
 local function checkNumber(v, lo, hi)
-    return type(v) == "number" and v == v and v >= lo and (hi == nil or v <= hi)
+    return type(v) == "number" and v >= lo and v < math.huge and (hi == nil or v <= hi)
 end
 
 -- ctx = { zones = base.zones, aliasOf = base.aliasOf, scripts = { [fullName] = true } }
@@ -326,13 +326,22 @@ function M.build(base, cfg, info)
                 end
             end
         end
-        local vehicles = {}
+        local vehicles, largest, rescale = {}, 0, false
         for script, e in pairs(weights) do
             local w = e.w * M.multiplier(cfg, info, script)
             if w > 0 and M.enabled(cfg, info, script) then
+                if w > 1e300 then w = 1e300 end
+                if w < 1e-30 or w > 1e30 then rescale = true end
+                if w > largest then largest = w end
                 local index = e.index
                 if zc and zc.skins[script] ~= nil then index = zc.skins[script] end
                 vehicles[script] = { index = index, spawnChance = w }
+            end
+        end
+        -- Java 用 float 算 100 / 總權重。只縮放極端車池，避免歸零或溢位；原設定不動。
+        if rescale then
+            for _, def in pairs(vehicles) do
+                def.spawnChance = math.max(1e-30, def.spawnChance / largest)
             end
         end
         out[name] = { vehicles = vehicles }

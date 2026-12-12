@@ -143,7 +143,8 @@ end
 local typeNames, scriptKeys = nil, {}
 -- getRandomVehicleType 回傳的 VehicleType 在 Lua 讀不到 name（Kahlua 不匯出 instance field）：和 getTypeFromName 比對物件找出區名
 local function typeName(vt)
-    if not typeNames then
+    -- 套用失敗回滾也會 Reset：cfg 未變，Java 型別物件卻已換新。
+    if not typeNames or not typeNames[vt] then
         typeNames = {}
         for key in pairs(VehicleZoneDistribution) do
             if type(key) == "string" then

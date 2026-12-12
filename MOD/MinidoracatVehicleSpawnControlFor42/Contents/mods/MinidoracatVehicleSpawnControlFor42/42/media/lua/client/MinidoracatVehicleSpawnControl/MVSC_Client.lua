@@ -95,7 +95,8 @@ local function finishSnapshot(args)
     end
     for full, v in pairs(L.vehicles) do v.display = localName(v, full) end
     -- 回覆前改回舊值也算編輯。只有還原或放棄後完全沒改，才可以跟著新快照前進。
-    local replace = not C.hasChanges() and (not C.applying or editStart == C.data.config)
+    local replace = not C.hasChanges() and (not editStart or editStart == C.data.config)
+    if not C.applying then editStart = nil end
     -- 補車統計（伺服器回報幾秒前補的，換成本機時間，客戶端與伺服器的時鐘不必一致）
     local now = getTimestampMs()
     local respawn = args.respawn
@@ -163,6 +164,19 @@ local function accept(args)
     end
     C.draft = draft
     C.version = C.version + 1
+    -- 清空車池時顯示的預設可能是 0；換到有車的備份後，刪鍵不一定還代表 0。
+    if C.applying.params then
+        local eff = C.effective()
+        for zone, values in pairs(C.applying.params) do
+            for param, v in pairs(values) do
+                local implied = eff[zone].implied[param] or M.PARAM_DEFAULTS[param]
+                local edit = { k = "param", z = zone, p = param }
+                if v ~= implied then edit.a = v end
+                M.revert(draft, edit)
+            end
+        end
+        C.version = C.version + 1
+    end
     C.draftBase = C.hasChanges() and math.max(C.draftBase, args.revision) or C.data.revision
 end
 
@@ -244,7 +258,8 @@ function C.checkTimeout()
     if not (C.applying or C.loading) then return end
     local now = getTimestampMs()
     if C.applying and now >= C.applying.deadline then
-        C.applying, editStart = nil, nil
+        -- 仍須保護送出後改回舊值的編輯，直到查詢到伺服器實際套用的版本。
+        C.applying = nil
         emit("applyResult", { ok = false, reason = "timeout" })
         C.request()
     elseif C.loading and now >= C.loading.deadline then
@@ -300,7 +315,8 @@ function C.discard()
     if not C.data then return end
     local reload = C.latest ~= nil and C.latest ~= C.data.revision
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
-    if C.applying then editStart = C.data.config end
+    editStart = C.applying and C.data.config or nil
+    if C.applying then C.applying.params = nil end
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = C.version + 1
     emit("draft")
@@ -409,6 +425,8 @@ end
 function C.revert(e)
     if not (C.draft and e) then return false end
     if not M.revert(C.draft, e) then return false end
+    local edits = C.applying and C.applying.params
+    if e.k == "param" and edits and edits[e.z] then edits[e.z][e.p] = nil end
     touched()
     return true
 end
@@ -461,6 +479,12 @@ end
 function C.setParam(zone, param, v)
     local z = zoneEntry(zone)
     if impliedParam(zone, param) == v then z[param] = nil else z[param] = v end
+    if C.applying then
+        local edits = C.applying.params or {}
+        C.applying.params = edits
+        edits[zone] = edits[zone] or {}
+        edits[zone][param] = v
+    end
     touched()
 end
 
@@ -484,6 +508,7 @@ end
 
 function C.resetZone(zone)
     C.draft.zones[zone] = nil
+    if C.applying and C.applying.params then C.applying.params[zone] = nil end
     touched()
 end
 

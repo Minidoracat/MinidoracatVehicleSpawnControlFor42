@@ -490,6 +490,30 @@ do
         check(S.state.revision == revNil + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 63,
             "寫後讀回 nil 恢復可讀後，下輪 S.poll() 正常讀取外部新檔")
 
+        for _, partial in ipairs({ false, true }) do
+            bootFresh(rateJson(35))
+            local old = S.state.revision
+            local sent = rateJson(70)
+            local wrote = false
+            local ok, _, reason = withReader(function(p, create)
+                if p == S.CONFIG and wrote then return nil end
+                return realReader(p, create)
+            end, function()
+                return withWriter(function(p, c, a)
+                    if p == S.CONFIG then
+                        wrote = true
+                        if partial then return truncWriter(function() return true end, sent:sub(1, 17))(p, c, a) end
+                    end
+                    return realWriter(p, c, a)
+                end, function() return panelApply(sent) end)
+            end)
+            advance(61000)
+            advance(61000)
+            check(not ok and reason == "save" and S.state.revision == old
+                and VehicleZoneDistribution.parkingstall.spawnRate == 35 and S.readText(S.CONFIG) == rateJson(35, ""),
+                "讀回與復原都暫時讀不到，恢復後不能把失敗的" .. (partial and "截斷檔" or "完整寫入") .. "當成外部設定")
+        end
+
         -- 還原前換檔：寫入截斷後、進入還原前再讀確認之間被外部換成有效 JSON，放棄回寫並由下輪輪詢讀取
         bootFresh(rateJson(35))
         local revSwap, extSwap, wroteTrunc, postReads = S.state.revision, rateJson(67), false, 0
@@ -684,6 +708,17 @@ do
     end
 
     -- 5. S.init 寫預設失敗不印成功且不誤套殘檔；寫預設期間外部換入有效檔不吞進 lastText；開服不覆寫使用者外部壞檔
+    do
+        local collect = S.collectScripts
+        S.collectScripts = function()
+            FS[S.CONFIG] = rateJson(48)
+            return collect()
+        end
+        bootFresh(nil)
+        S.collectScripts = collect
+        check(VehicleZoneDistribution.parkingstall.spawnRate == 48 and FS[S.CONFIG] == rateJson(48),
+            "開服列舉車種途中收到服主設定，使用新檔而不寫預設值")
+    end
     local defPrefix = string.sub(M.jsonEncode(M.defaultConfig(), true), 1, 14)
     for _, m in ipairs({
         { "拒寫", function() return nil end },
@@ -855,6 +890,16 @@ do
     end)
     check(cfgWrites == 0 and S.state.revision == revPerm and VehicleZoneDistribution.parkingstall.spawnRate == ratePerm,
         "非管理員送 apply／restore 被拒且完全不觸發寫檔")
+
+    for _, scale in ipairs({ 1e-50, 1e40 }) do
+        bootFresh(M.jsonEncode({ schema = 1, zones = { police = {
+            weights = { ["Base.CarNormal"] = scale, ["Base.PickUpTruck"] = 2 * scale },
+        } } }))
+        local liveCars = live("police")
+        local a, b = liveCars["Base.CarNormal"].spawnChance, liveCars["Base.PickUpTruck"].spawnChance
+        check(a >= 1e-36 and b <= 1e36 and b == 2 * a and S.cfg.zones.police.weights["Base.CarNormal"] == scale,
+            "整區極端權重交給 float 仍保留 1:2，原設定不動：" .. scale)
+    end
 
     -- 還原進入前的完整環境
     getFileWriter, getFileReader, M.build, VehicleType.Reset, print = realWriter, realReader, realBuild, realReset, realPrint
@@ -1496,6 +1541,40 @@ do
         Cl.setNewVehicles("keep")
         Cl.setEnabled(car, false)
         Cl.apply(nil)
+    end
+    do
+        local prior = M.copy(Cl.data.config)
+        local before = Cl.paramOf("parkingstall", "spawnRate")
+        Cl.setParam("parkingstall", "spawnRate", before + 1)
+        Cl.handlers.applyResult = function(a) held = a end
+        Cl.apply(nil)
+        Cl.handlers.applyResult = arOrig
+        Cl.setParam("parkingstall", "spawnRate", before)
+        advance(30001)
+        Cl.checkTimeout()
+        arOrig(held)
+        check(Cl.data.revision == S.state.revision and Cl.paramOf("parkingstall", "spawnRate") == before
+            and #Cl.changes() == 1 and Cl.changes()[1].a == before + 1, "成功回覆逾時：仍保留等待時改回舊值的編輯")
+        Cl.discard()
+        local file = { schema = 1, zones = { parkingstall = { chanceToSpawnSpecial = 60 } } }
+        writeConfig(file)
+        advance(61000)
+        local target = S.state.revision
+        file.zones.parkingstall = { chanceToSpawnSpecial = 25,
+            weights = { ["Base.CarNormal"] = 0, ["Base.SmallCar"] = 0, ["MilPack.M35"] = 0 } }
+        writeConfig(file)
+        advance(61000)
+        Cl.handlers.applyResult = function(a) held = a end
+        Cl.restore(target)
+        Cl.handlers.applyResult = arOrig
+        Cl.setParam("parkingstall", "chanceToSpawnSpecial", 0)
+        arOrig(held)
+        check(Cl.data.config.zones.parkingstall.chanceToSpawnSpecial == 60
+            and Cl.paramOf("parkingstall", "chanceToSpawnSpecial") == 0 and #Cl.changes() == 1,
+            "空區等待還原時手動設定 0，車池恢復後仍保留 0 而非隨原版預設變成 5")
+        Cl.discard()
+        writeConfig(prior)
+        advance(61000)
     end
     -- 兩次重新載入的回覆反序：較舊的整份快照晚到時丟掉，資料不退回舊修訂
     local dropped = false
@@ -2213,6 +2292,20 @@ local function resetLot()
     PLACED, OCC, T.refilled = {}, {}, {}
     R.fresh, R.justPlaced = {}, {}
     R.window = { start = getTimestamp(), placed = 0, blocks = 0, near = 0, blocked = 0, protected = 0, rejected = 0 }
+end
+do
+    local reset, calls = VehicleType.Reset, 0
+    VehicleType.Reset = function()
+        calls = calls + 1
+        if calls == 1 then error("reset failed") end
+        TYPES = {}
+        reset()
+    end
+    local ok = pcall(S.applyText, '{"schema":1}', "panel", { write = true })
+    VehicleType.Reset = reset
+    resetLot()
+    R.fillBlock(LOT_BLOCK, getTimestamp())
+    check(not ok and calls == 2 and #PLACED == target, "回滾重建 Java 車型後，補車仍能辨識原區域")
 end
 VehicleZoneDistribution.parkingstall.spawnRate = 99 -- 每格 100%：方便看每一道門
 resetLot()
