@@ -75,10 +75,15 @@ function U.num(v)
     return s
 end
 
--- 輸入框的初值：要能被 tonumber 讀回（不用 U.num 的 "<0.01"），小數留到 6 位
+-- 輸入框的初值：要能被 tonumber 讀回原值（不用 U.num 的 "<0.01"）；呼叫端靠「文字沒改」判斷原樣確認，
+-- 所以極小的正數不能縮成 "0"：從 6 位小數往上加，直到讀回等於原值（最多 15 位）
 function U.numInput(v)
     if v == math.floor(v) then return tostring(math.floor(v)) end
-    local s = string.format("%.6f", v):gsub("0+$", ""):gsub("%.$", "")
+    local s
+    for p = 6, 15 do
+        s = string.format("%." .. p .. "f", v):gsub("0+$", ""):gsub("%.$", "")
+        if tonumber(s) == v then return s end
+    end
     return s
 end
 

@@ -78,6 +78,7 @@ local function finishSnapshot(args)
     -- 比手上的快照舊（兩次重新載入的回覆反序抵達）：丟掉，不讓資料與「目前」欄退回舊修訂
     if C.data and tonumber(args.revision) and tonumber(args.revision) < (tonumber(C.data.revision) or 0) then
         C.loading = nil
+        emit("loadDropped", args) -- 載入結束但資料沒換：面板照樣檢查還落不落後
         return
     end
     local L = C.loading
@@ -112,8 +113,9 @@ local function finishSnapshot(args)
         C.replaceDraft = nil
         replace = rd.version == nil or rd.version == C.version
     elseif C.sentVersion then
-        -- 套用還沒回覆：草稿是送出的那份或之後的編輯，和舊快照比沒有差異也不代表沒有編輯，一律留著（和新快照一樣才換）
-        replace = false
+        -- 套用還沒回覆：草稿是送出的那份或之後的編輯，和舊快照比沒有差異也不代表沒有編輯，留著（和新快照一樣才換）。
+        -- 例外是套用途中放棄、之後沒再編輯（草稿等於舊快照、版本還是放棄當下的）：照常換成新快照
+        replace = not dirty and C.sentVersion == C.version
     else
         replace = not dirty
     end
@@ -278,7 +280,9 @@ function C.spawn(full, skin)
     C.send("spawn", { full = full, skin = skin })
 end
 
-local function hasVehicles(z)
+-- key 是引擎查的區名；被 MOD 併成別名時 effective 只有正式名的鍵
+local function hasVehicles(eff, key)
+    local z = eff[C.data.base.aliasOf[key] or key]
     if z then
         for _ in pairs(z.vehicles) do return true end
     end
@@ -290,9 +294,9 @@ end
 function C.spawnsNothing(zone)
     local eff = C.effective()
     local z = eff and eff[zone]
-    if not z or hasVehicles(z) then return false end
+    if not z or hasVehicles(eff, zone) then return false end
     if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 then return false end
-    return math.floor(z.params.chanceToSpawnBurnt or 0) <= 0 or not (hasVehicles(eff.normalburnt) or hasVehicles(eff.specialburnt))
+    return math.floor(z.params.chanceToSpawnBurnt or 0) <= 0 or not (hasVehicles(eff, "normalburnt") or hasVehicles(eff, "specialburnt"))
 end
 
 -- 草稿轉成 validate 結構才能交給 build；草稿只會由面板產生，驗證失敗代表程式錯

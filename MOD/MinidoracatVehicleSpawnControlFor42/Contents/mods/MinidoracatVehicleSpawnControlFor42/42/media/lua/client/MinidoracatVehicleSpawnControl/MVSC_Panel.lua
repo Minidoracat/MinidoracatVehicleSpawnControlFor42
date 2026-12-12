@@ -911,8 +911,7 @@ function P:onEvent(event, args)
         self:updateSyncBadge()
         if self.review then
             self.review:refresh()
-            -- 載入期間又有人套用（stale 時已在載入就不重送）：手上的快照仍落後就再要一次，「目前」欄才會是伺服器現值
-            if C.latest and C.data and C.data.revision < C.latest and not (C.applying or C.loading) then C.request() end
+            self:catchUpReview()
         end
         if self.pendingReview then
             self.pendingReview = nil
@@ -926,6 +925,8 @@ function P:onEvent(event, args)
         self.vehicleTab:onDraft()
         self.zoneTab:onDraft()
         if self.review then self.review:refresh() end
+    elseif event == "loadDropped" then
+        self:catchUpReview()
     elseif event == "status" then
         self.syncView:refresh()
         self:updateSyncBadge()
@@ -959,6 +960,12 @@ function P:onEvent(event, args)
         if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full), nil, nil, nil), 8000, false)
         else self:say(T(SPAWN_TEXT[args.reason] or "SpawnFailed", tostring(args.radius), nil, nil, nil), 8000, true) end
     end
+end
+
+-- 確認框開著時載入結束（含丟掉較舊的快照）：載入期間又有人套用（stale 時已在載入就不重送），
+-- 手上的快照仍落後就再要一次，「目前」欄才會是伺服器現值
+function P:catchUpReview()
+    if self.review and C.latest and C.data and C.data.revision < C.latest and not (C.applying or C.loading) then C.request() end
 end
 
 -- 維持「直接送出」語意（E2E 直接呼叫 panel:onApply()，確認框送 panel:onApply(shownRev)）

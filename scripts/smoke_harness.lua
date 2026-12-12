@@ -694,7 +694,22 @@ do
         and #Cl.changes() == 2 and Cl.draftBase == S.state.revision and Cl.stale == nil,
         "套用途中放棄後又編輯：新編輯保留，撤回剛套用的那筆列成變更")
     Cl.discard()
+    -- 套用途中別人先套用、確認放棄：放棄觸發的新快照比套用被拒的回覆先到，沒再編輯的草稿照樣換成新快照
+    local sendOrig = Cl.send
+    Cl.send = function(cmd, a) if cmd ~= "apply" then sendOrig(cmd, a) end end -- 套用請求還在路上
+    Cl.setWeight("parkingstall", "Base.CarNormal", w0 + 17)
+    Cl.apply(nil)
+    Cl.send = sendOrig
+    local extM = externalEdit(14)
+    Cl.discard()
+    check(#Cl.changes() == 0 and Cl.draftBase == extM and Cl.stale == nil and Cl.paramOf("police", "spawnRate") == 14,
+        "套用途中放棄、新快照先到：沒再編輯的草稿換成新快照")
+    Cl.applying = nil
+    Cl.handlers.applyResult({ ok = false, stale = true, revision = extM })
+    check(#Cl.changes() == 0 and Cl.stale == nil, "之後到的套用被拒回覆不留變更、不提示過期")
     -- 兩次重新載入的回覆反序：較舊的整份快照晚到時丟掉，資料不退回舊修訂
+    local dropped = false
+    Cl.on(function(ev) if ev == "loadDropped" then dropped = true end end)
     local oldL, oldA
     Cl.handlers.done = function(a) Cl.handlers.done = doneOrig; oldL, oldA = Cl.loading, a end
     Cl.request()
@@ -703,8 +718,8 @@ do
     check(Cl.data.revision == extL and Cl.loading == nil, "（前提）新修訂的快照先到")
     Cl.loading = oldL
     doneOrig(oldA)
-    check(Cl.data.revision == extL and Cl.loading == nil and Cl.paramOf("police", "spawnRate") == 13 and #Cl.changes() == 0,
-        "較舊的快照晚到時丟掉，不退回舊修訂、不卡在載入中")
+    check(Cl.data.revision == extL and Cl.loading == nil and Cl.paramOf("police", "spawnRate") == 13 and #Cl.changes() == 0
+        and dropped, "較舊的快照晚到時丟掉，不退回舊修訂、不卡在載入中，並通知面板載入已結束")
     -- 這區清單清空且沒有改抽特殊車、燒毀車：一台都不生（面板估算顯示 0%）
     check(not Cl.spawnsNothing("parkingstall"), "（前提）一般停車格有車可生")
     for full in pairs(Cl.effective().parkingstall.vehicles) do Cl.setWeight("parkingstall", full, 0) end
@@ -713,8 +728,8 @@ do
     local num = M.UI.num
     check(num(1.999) == "2" and num(0.004) == "<0.01" and num(0) == "0" and num(0.5) == "0.5" and num(100.001) == "100"
         and num(1.25) == "1.25", "U.num：不留尾端小數點，四捨五入成 0 的正數寫 <0.01")
-    check(M.UI.numInput(0.001) == "0.001" and M.UI.numInput(16) == "16" and tonumber(M.UI.numInput(0.004)) == 0.004,
-        "輸入框初值讀得回原值（不用 <0.01）")
+    check(M.UI.numInput(0.001) == "0.001" and M.UI.numInput(16) == "16" and tonumber(M.UI.numInput(0.004)) == 0.004
+        and M.UI.numInput(0.0000001) == "0.0000001", "輸入框初值讀得回原值（不用 <0.01，極小正數不縮成 0）")
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 5)
     check(not Cl.spawnsNothing("parkingstall"), "清單空但明寫特殊車機率時仍會生車")
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 0.5)
@@ -726,6 +741,10 @@ do
     Cl.setParam("parkingstall", "chanceToSpawnBurnt", 6) -- 經 touched 讓 effective 重算
     check(not Cl.spawnsNothing("parkingstall"), "燒毀車清單有車時，明寫燒毀車機率的空區仍會生車")
     bz.normalburnt = nil
+    Cl.data.base.aliasOf.normalburnt = "police" -- 燒毀車清單被 MOD 併成別名
+    Cl.setParam("parkingstall", "chanceToSpawnBurnt", 7)
+    check(not Cl.spawnsNothing("parkingstall"), "燒毀車清單是別名時照正式名查，仍算會生車")
+    Cl.data.base.aliasOf.normalburnt = nil
     Cl.discard()
     -- ★3：對已有覆寫的區 resetZone 後，該區雖已不在 draft.zones，仍在 changedZones() 裡
     check(Cl.changedZones().parkingstall == nil and Cl.changedZones() == Cl.changedZones(), "★3：乾淨時不在 changedZones，且同表快取")
