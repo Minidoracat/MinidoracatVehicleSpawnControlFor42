@@ -909,7 +909,11 @@ function P:onEvent(event, args)
         self.syncView:refresh()
         self.historyView:refresh()
         self:updateSyncBadge()
-        if self.review then self.review:refresh() end
+        if self.review then
+            self.review:refresh()
+            -- 載入期間又有人套用（stale 時已在載入就不重送）：手上的快照仍落後就再要一次，「目前」欄才會是伺服器現值
+            if C.latest and C.data and C.data.revision < C.latest and not (C.applying or C.loading) then C.request() end
+        end
         if self.pendingReview then
             self.pendingReview = nil
             if #C.changes() > 0 then
@@ -926,8 +930,9 @@ function P:onEvent(event, args)
         self.syncView:refresh()
         self:updateSyncBadge()
     elseif event == "stale" then
-        -- 確認框的「目前」欄要是伺服器現值：重新載入（保留編輯；進行中的舊請求可能拿到舊修訂，照樣再要一次），載入中確認框停用套用
-        if self.review and not C.applying then C.request() end
+        -- 確認框的「目前」欄要是伺服器現值：重新載入（保留編輯），載入中確認框停用套用。
+        -- 已在載入就不重送（兩次請求的回覆會交錯），載入完還落後時由 loaded 再要一次
+        if self.review and not (C.applying or C.loading) then C.request() end
         if self.review then self.review:refresh() end
     elseif event == "applyResult" then
         if args.stale then

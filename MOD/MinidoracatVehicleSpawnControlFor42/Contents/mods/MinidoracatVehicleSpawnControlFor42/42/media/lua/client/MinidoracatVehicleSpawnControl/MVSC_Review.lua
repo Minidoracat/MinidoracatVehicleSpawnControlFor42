@@ -412,7 +412,10 @@ function Review:onStaleRejected()
 end
 
 function Review:prerender()
-    self.shownRev = C.data and C.data.revision or nil
+    local rev = C.data and C.data.revision or nil
+    -- 修訂換了就取消按住中的套用鈕：按下時看的是舊修訂，放開不能直接對新修訂送出（等於沒確認就覆寫）
+    if rev ~= self.shownRev then self.applyBtn.pressed = false end
+    self.shownRev = rev
     local n = #C.changes()
     if n == 0 and not C.applying then
         self:onCancel()

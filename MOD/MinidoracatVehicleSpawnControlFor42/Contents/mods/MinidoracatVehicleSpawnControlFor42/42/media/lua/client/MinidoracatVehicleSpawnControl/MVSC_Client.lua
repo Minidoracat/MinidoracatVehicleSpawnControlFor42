@@ -13,7 +13,7 @@ C.draftBase = nil   -- 草稿是從哪個修訂開始編的；套用時送這個
 C.latest = nil      -- 知道的伺服器最新修訂（快照、changed、過期拒絕取最大）；放棄時據此決定要不要重新載入
 C.version = 0
 -- 套用送出當下的草稿版本。有值＝套用還沒回覆（快照只在和新設定相同時取代草稿）；回覆成功時轉進 replaceDraft.version。
--- nil＝沒有進行中的套用：還原、套用被拒、套用途中放棄都清成 nil（放棄後回覆的快照一律取代草稿）
+-- nil＝沒有進行中的套用（還原、套用被拒）。套用途中放棄時改記放棄後的版本：放棄後沒再編輯，回覆後的快照照常取代草稿
 C.sentVersion = nil
 C.applying = nil
 C.listeners = {}
@@ -75,6 +75,11 @@ local function localName(v, full)
 end
 
 local function finishSnapshot(args)
+    -- 比手上的快照舊（兩次重新載入的回覆反序抵達）：丟掉，不讓資料與「目前」欄退回舊修訂
+    if C.data and tonumber(args.revision) and tonumber(args.revision) < (tonumber(C.data.revision) or 0) then
+        C.loading = nil
+        return
+    end
     local L = C.loading
     local base = { zones = {}, aliasOf = {} }
     for name, z in pairs(L.zones) do
@@ -143,7 +148,7 @@ C.handlers = {
     end,
     applyResult = function(args)
         C.applying = nil
-        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原、套用途中放棄時 sentVersion 為 nil，一律取代）。
+        -- 套用成功：下一份快照只在草稿沒再被改動時才取代（還原時 sentVersion 為 nil，一律取代）。
         -- 草稿本身不清空——快照送達前面板每幀都還在讀它
         if args.ok then C.replaceDraft = { version = C.sentVersion, revision = args.revision } end
         C.sentVersion = nil
@@ -235,10 +240,12 @@ function C.discard()
     if not C.data then return end
     local reload = C.latest ~= nil and C.latest ~= C.data.revision
     C.replaceDraft = nil
-    C.sentVersion = nil -- 套用途中放棄：成功回覆後的快照照常取代草稿，不把放棄的舊設定接到剛套用的修訂上
     C.draft, C.draftBase = M.copy(C.data.config), C.data.revision
     syncStale() -- 重新載入被拒時仍提示落後，可以再按一次
     C.version = (C.version or 0) + 1
+    -- 套用途中放棄：回覆後的快照只在放棄後沒再編輯時取代草稿（不把放棄的舊設定留成反向變更）；
+    -- 放棄後又編輯就留著，連同撤回剛套用那筆一起列在確認清單，不默默丟掉新編輯
+    if C.sentVersion then C.sentVersion = C.version end
     emit("draft")
     if reload then C.request() end
 end
@@ -271,13 +278,21 @@ function C.spawn(full, skin)
     C.send("spawn", { full = full, skin = skin })
 end
 
--- 草稿生效後這區一台都不生：清單空，也不改抽特殊車或燒毀車（M.build 的 implied；設定檔寫明的機率照用）
+local function hasVehicles(z)
+    if z then
+        for _ in pairs(z.vehicles) do return true end
+    end
+    return false
+end
+
+-- 草稿生效後這區一台都不生：清單空，也不改抽特殊車或燒毀車（M.build 的 implied；設定檔寫明的機率照用）。
+-- 引擎用整數讀機率（rawgetInt 截去小數，VehicleType.java:96,128）；燒毀車改抽 normalburnt／specialburnt（:178-183），兩張都空就抽不到
 function C.spawnsNothing(zone)
     local eff = C.effective()
     local z = eff and eff[zone]
-    if not z then return false end
-    for _ in pairs(z.vehicles) do return false end
-    return (z.params.chanceToSpawnSpecial or 0) <= 0 and (z.params.chanceToSpawnBurnt or 0) <= 0
+    if not z or hasVehicles(z) then return false end
+    if math.floor(z.params.chanceToSpawnSpecial or 0) > 0 then return false end
+    return math.floor(z.params.chanceToSpawnBurnt or 0) <= 0 or not (hasVehicles(eff.normalburnt) or hasVehicles(eff.specialburnt))
 end
 
 -- 草稿轉成 validate 結構才能交給 build；草稿只會由面板產生，驗證失敗代表程式錯

@@ -75,6 +75,13 @@ function U.num(v)
     return s
 end
 
+-- 輸入框的初值：要能被 tonumber 讀回（不用 U.num 的 "<0.01"），小數留到 6 位
+function U.numInput(v)
+    if v == math.floor(v) then return tostring(math.floor(v)) end
+    local s = string.format("%.6f", v):gsub("0+$", ""):gsub("%.$", "")
+    return s
+end
+
 -- 一項設定變更（M.changes 的元素）的值格式化與呈現；確認框、變更紀錄與單句摘要共用
 local PARAM_LABEL = { spawnRate = "ParamSpawnRate", chanceToSpawnBurnt = "ParamBurnt", chanceToSpawnSpecial = "ParamSpecial",
     baseVehicleQuality = "ParamQuality", chanceToSpawnNormal = "ParamNormal", chanceToPartDamage = "ParamPartDamage",

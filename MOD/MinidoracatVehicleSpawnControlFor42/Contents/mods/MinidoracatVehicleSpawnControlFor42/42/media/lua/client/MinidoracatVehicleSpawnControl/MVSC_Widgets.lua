@@ -165,7 +165,11 @@ function Button:render()
     self:updateTooltip()
 end
 
-function Button:setUsable(on) self.enable = on end
+-- 停用時取消按住中的按壓：原版放開時才檢查 enable（ISButton.lua:42-53），停用期間按下、恢復後放開仍會觸發
+function Button:setUsable(on)
+    self.enable = on
+    if not on then self.pressed = false end
+end
 
 -- ---------------------------------------------------------------- 分頁列
 -- 文字＋圖示，選中分頁下緣琥珀色 3px 底線
@@ -768,7 +772,11 @@ function Picker.drawRow(list, y, item)
     local fitL = U.fit(r.label, avail, UIFont.Small)
     if r.sub and r.sub ~= "" then
         local fitS = U.fit(r.sub, avail, UIFont.Small)
-        item.tooltip = (fitL ~= r.label or fitS ~= r.sub) and (r.label .. " <LINE> " .. r.sub) or nil
+        if fitL ~= r.label or fitS ~= r.sub then
+            item.tooltip = item.tooltip or (r.label .. " <LINE> " .. r.sub) -- 列的文字在篩選重建前不變，串一次就好
+        else
+            item.tooltip = nil
+        end
         U.text(list, fitL, tx, y + 4, sel and "accent" or "text", UIFont.Small)
         U.text(list, fitS, tx, y + fh + 6, "textMuted", UIFont.Small)
     else
@@ -1093,8 +1101,10 @@ end
 function Stepper:onInput()
     local o = self.opts
     local v = o.get()
-    W.dialog({ title = o.title, message = o.prompt, input = v and U.num(v) or "1", confirm = U.T("Ok"),
+    local init = v and U.numInput(v) or "1"
+    W.dialog({ title = o.title, message = o.prompt, input = init, confirm = U.T("Ok"),
         onConfirm = function(text)
+            if v and text == init then return end -- 沒改就不寫，免得設定檔裡更細的小數被輸入框的位數截掉
             local n = tonumber(text)
             if n and n >= 0 then o.set(n) end
         end })

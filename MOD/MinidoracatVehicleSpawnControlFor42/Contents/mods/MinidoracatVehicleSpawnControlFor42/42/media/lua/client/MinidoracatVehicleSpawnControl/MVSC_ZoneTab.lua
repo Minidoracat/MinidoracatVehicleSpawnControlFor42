@@ -596,12 +596,14 @@ function Tab:onEditParam(button)
     local p = button.param
     local zone = self.zone
     local cur = (C.paramOf(zone, p.key) or 0) * p.scale
+    local init = U.numInput(cur)
     W.dialog({
         title = T(p.label, nil, nil, nil, nil),
         message = T("ZoneParamPrompt", tostring(p.max), nil, nil, nil),
-        input = U.num(cur),
+        input = init,
         confirm = T("Ok", nil, nil, nil, nil),
         onConfirm = function(text)
+            if text == init then return end -- 沒改就不寫（設定檔明寫的值照留）
             local n = tonumber(text)
             if not n then return end
             C.setParam(zone, p.key, paramValue(p, math.max(0, math.min(p.max, n))))
