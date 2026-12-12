@@ -967,9 +967,10 @@ function Tab:onDraft()
     if not same then self:rebuildZones() end
 end
 
+-- 每幀呼叫（步進器顯示與倍率膠囊）：不用 sel:keys()，它是插入排序，全選上千台時每幀要數十毫秒
 function Tab:commonMult()
     local v
-    for _, k in ipairs(self.sel:keys()) do
+    for k in pairs(self.sel.set) do
         local m = C.multOf("vehicles", k)
         if v == nil then v = m elseif v ~= m then return nil end
     end
@@ -1593,8 +1594,17 @@ function Tab:renderBatch()
     local ch = W.ctrlH()
     local inP = self.inP
     local BM, BR = self.BM, self.BR
-    local keys = self.sel:keys()
-    local totalSel = #keys
+    -- 每幀都畫，同 commonMult 不排序整個選取：直接數，來源照各自最小的車名排（＝排序後依序出現的順序）
+    local totalSel = 0
+    local bySrc, firstKey, srcOrder = {}, {}, {}
+    for k in pairs(self.sel.set) do
+        totalSel = totalSel + 1
+        local src = C.data.catalog[k] and C.data.catalog[k].source or "?"
+        if not bySrc[src] then bySrc[src] = 0; srcOrder[#srcOrder + 1] = src end
+        bySrc[src] = bySrc[src] + 1
+        if not firstKey[src] or k < firstKey[src] then firstKey[src] = k end
+    end
+    M.sortSafe(srcOrder, function(a, b) return firstKey[a] < firstKey[b] end)
     local hidden = self:hiddenSelectedCount()
     local visibleSel = math.max(0, totalSel - hidden)
 
@@ -1605,12 +1615,6 @@ function Tab:renderBatch()
         BM.x + inP, BM.headY + math.floor((BM.headH - FH) / 2), "text", UIFont.Small)
 
     -- 中卡摘要行：各來源台數｜目前結果 N 款，其他 M 款
-    local bySrc, srcOrder = {}, {}
-    for _, k in ipairs(keys) do
-        local src = C.data.catalog[k] and C.data.catalog[k].source or "?"
-        if not bySrc[src] then bySrc[src] = 0; srcOrder[#srcOrder + 1] = src end
-        bySrc[src] = bySrc[src] + 1
-    end
     local srcParts = {}
     for _, src in ipairs(srcOrder) do
         srcParts[#srcParts + 1] = T("VehBatchSrcItem", U.packName(src), tostring(bySrc[src]), nil, nil)
@@ -1762,6 +1766,8 @@ function Tab.drawSourceRow(list, y, item)
 end
 
 function Tab.drawVehicleRow(list, y, item)
+    -- W.list 換掉了原版會跳過畫面外列的 doDrawItem（ISScrollingListBox.lua:309-311）：車款可能上千列，自己跳
+    if y + list:getYScroll() + list.itemheight <= 0 or y + list:getYScroll() >= list.height then return y + list.itemheight end
     local d = item.item
     local tab = list.tab
     local fh = U.fontH(UIFont.Small)
