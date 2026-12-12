@@ -385,6 +385,7 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
         return false
     end
     if before == prevDisk then
+        pendingRestore, S.lastText = nil, before
         setRecoveryWarning(false)
         return true
     end
@@ -402,7 +403,7 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
     local cur = readBack or S.readText(S.CONFIG)
     local original = prevDisk or normalizeText(fallback)
     if restored or cur == original then
-        S.lastText = cur
+        pendingRestore, S.lastText = nil, cur
         setRecoveryWarning(false)
         print(M.LOG .. "restored previous " .. S.CONFIG)
         return true
@@ -410,6 +411,8 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
     if cur == nil then
         pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected, fallback = original }
     elseif isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, original) then
+        -- 持續寫不進去時，下一次面板重試仍須復原到第一次的原文，不把殘檔當成原文。
+        pendingRestore = { disk = original, fragment = cur }
         S.lastText = cur
     else
         S.lastText = prevLastText
@@ -463,6 +466,9 @@ function S.applyText(text, source, opts)
         end
         if prevDisk ~= nil and prevDisk == rejectedText then
             return false, S.status.errors, "invalidFile"
+        end
+        if pendingRestore and pendingRestore.fragment == prevDisk and prevDisk ~= nil then
+            prevDisk = pendingRestore.disk
         end
         prevLastText = S.lastText
         expected = normalizeText(text)
@@ -659,13 +665,14 @@ function S.poll()
     if text == nil then return end
     if pendingRestore then
         local old = pendingRestore
+        if text == old.fragment then return end
         pendingRestore = nil
         if text == old.disk or text == old.fallback then
             S.lastText = text
             setRecoveryWarning(false)
             return
         end
-        if isOwnOrPrefix(text, old.expected) then
+        if old.expected and isOwnOrPrefix(text, old.expected) then
             if old.creating then
                 S.lastText = text
             else

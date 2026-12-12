@@ -441,6 +441,20 @@ do
             return n
         end
         check(recoveryWarnings() == 1, "寫入與回復都失敗時狀態檔應提醒重啟前核對設定，重試不重複警告")
+        local failedAgain = withWriter(truncWriter(function(p) return p == S.CONFIG end, ""),
+            function() return panelApply(longText) end)
+        advance(61000)
+        check(not failedAgain and FS[S.CONFIG] == "" and recoveryWarnings() == 1,
+            "連續兩次截成空檔，不能把第二次的空檔當成復原成功")
+        local cutOnce = false
+        local retry = withWriter(function(p, c, a)
+            if p ~= S.CONFIG or cutOnce then return realWriter(p, c, a) end
+            cutOnce = true
+            return { write = function() end, close = function() FS[p] = longPrefix end }
+        end, function() return panelApply(longText) end)
+        local recovered = readJson(S.CONFIG)
+        check(not retry and recovered and recovered.zones.parkingstall.spawnRate == 35 and recoveryWarnings() == 0,
+            "重試仍失敗但復原時已可寫，應回到第一次寫入前的完整設定而非空檔")
         check(panelApply(rateJson(46)) and recoveryWarnings() == 0, "設定成功重寫後移除回復失敗警告")
     end
     do
