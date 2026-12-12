@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "비율은 이 구역 목록 내 상대 비율이며, 주차 칸당 출현 확률이 아닙니다.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3대)",
     "IGUI_MVSC_ZoneSpawnSettings": "생성 설정",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "생성 확률은 게임에서 고정되어 이 설정은 적용되지 않습니다.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "게임에서 정한 생성 확률",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "교통 체증 구간의 칸당 생성 확률은 게임 내장 엔진에 의해 고정되어 있으며 '칸당 생성 확률'이나 샌드박스 차량 빈도 배율의 영향을 받지 않습니다. <LINE> 차량 가중치, 불탄 차량, 특수 차량, 상태, 열쇠, 부품 손상은 그대로 적용됩니다.",
     "IGUI_MVSC_ZoneVehiclesTitle": "차량 및 가중치",
     "IGUI_MVSC_Zone_advertising": "광고",

@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "占比是这个区域列表内的相对比例，不是每个车位出现这台车的概率。",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 · %3 款",
     "IGUI_MVSC_ZoneSpawnSettings": "生成设置",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "概率由游戏固定，此区的每格生成概率设置无效。",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "每格概率由游戏固定",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "堵车路段的每格放车概率由游戏内置引擎固定，不受「每格生成概率」与沙盒车辆生成率倍率影响。 <LINE> 车型权重、烧毁车、特殊车、车况、附钥匙与零件损坏仍照常生效。",
     "IGUI_MVSC_ZoneVehiclesTitle": "车款与权重",
     "IGUI_MVSC_Zone_advertising": "广告公司",

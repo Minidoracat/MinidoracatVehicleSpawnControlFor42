@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "Udział to proporcja w obrębie listy tej strefy, a nie szansa na miejsce parkingowe.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Ustawienia generowania",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Szansa pojawienia jest stała w grze; to ustawienie tu nie działa.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Stała szansa pojawienia",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Szansa na miejsce w korkach jest ustalona na stałe przez silnik gry; ani Szansa na miejsce, ani mnożnik sandbox jej nie zmieniają. <LINE> Wagi pojazdów, szanse spalonych i specjalnych, stan, klucze oraz uszkodzenia części nadal działają.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Pojazdy i wagi",
     "IGUI_MVSC_Zone_advertising": "Reklama",

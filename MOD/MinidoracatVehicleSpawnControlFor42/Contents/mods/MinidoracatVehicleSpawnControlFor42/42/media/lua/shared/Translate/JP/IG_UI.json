@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "割合はこのエリア内の相対比率であり、駐車枠ごとの出現率ではありません。",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 · %3 車種",
     "IGUI_MVSC_ZoneSpawnSettings": "生成設定",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "出現率はゲーム側で固定されており、この項目は無効です。",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "出現率はゲーム側で固定",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "渋滞エリアの枠ごとの出現率はゲーム本体のエンジンで固定されており、「区画ごとの出現率」やサンドボックス出現率倍率の影響を受けません。 <LINE> 車種の重み、焼損車、特殊車、状態、鍵、部品損傷は通常どおり有効です。",
     "IGUI_MVSC_ZoneVehiclesTitle": "車種と重み",
     "IGUI_MVSC_Zone_advertising": "広告会社",

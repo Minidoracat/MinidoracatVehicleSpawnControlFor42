@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "La proporción es relativa dentro de esta zona, no la probabilidad por plaza.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Ajustes de aparición",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Probabilidad fijada por el juego; este ajuste no tiene efecto aquí.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Probabilidad fija",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "La probabilidad por plaza en atascos está fijada por el motor del juego; ni Probabilidad por plaza ni el multiplicador sandbox la cambian. <LINE> Los pesos de vehículos, quemados, especiales, estado, llaves y daño de piezas siguen aplicándose.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Vehículos y pesos",
     "IGUI_MVSC_Zone_advertising": "Publicidad",

@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "A proporção é relativa à lista desta zona, não a chance por vaga.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Ajustes de geração",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Chance fixada pelo jogo; este ajuste não tem efeito aqui.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Probabilidade fixa",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "A chance por vaga em engarrafamentos é fixada pelo motor do jogo; nem Chance por vaga nem o multiplicador do sandbox a alteram. <LINE> Os pesos dos veículos, chances de queimados e especiais, condição, chaves e dano de peças continuam valendo.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Veículos e pesos",
     "IGUI_MVSC_Zone_advertising": "Publicidade",

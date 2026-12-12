@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "Share is the relative ratio within this zone list, not the chance per parking spot.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Spawn settings",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Spawn chance is fixed by the game; this setting has no effect here.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Game sets spawn chance",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Traffic jam spawn chance per slot is fixed by the game's built-in engine; neither Spawn chance per slot nor the Sandbox Car Spawn Rate multiplier changes it. <LINE> Vehicle weights, burnt and special chances, condition, keys, and part damage still apply.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Vehicles and weights",
     "IGUI_MVSC_Zone_advertising": "Advertising",

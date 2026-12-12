@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "Pay, bu bölge listesindeki görece orandır; park yeri başına olasılık değildir.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Oluşma ayarları",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Çıkma şansı oyun tarafından sabitlenmiştir; bu ayar burada etkisizdir.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Sabit çıkma olasılığı",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Trafik sıkışıklığı bölgelerinde yer başına çıkma şansı oyun motoru tarafından sabitlenmiştir; ne Yer başına çıkma şansı ne de sandbox çarpanı bunu değiştirir. <LINE> Araç ağırlıkları, yanmış ve özel şansları, durum, anahtar ve parça hasarı normal şekilde geçerlidir.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Araçlar ve ağırlıklar",
     "IGUI_MVSC_Zone_advertising": "Reklamcılık",

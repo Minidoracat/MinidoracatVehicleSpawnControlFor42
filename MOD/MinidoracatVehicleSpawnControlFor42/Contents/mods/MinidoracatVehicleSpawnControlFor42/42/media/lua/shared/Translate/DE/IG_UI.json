@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "Der Anteil ist relativ zur Liste dieser Zone, nicht die Chance pro Stellplatz.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Spawn-Einstellungen",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Spawnchance ist vom Spiel fest vorgegeben; diese Einstellung wirkt hier nicht.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Feste Spawnchance",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Die Spawnchance pro Platz in Stauzonen ist von der Spiel-Engine fest vorgegeben; weder Spawnchance pro Platz noch der Sandbox-Multiplikator ändern sie. <LINE> Fahrzeuggewichte, ausgebrannte und Spezial-Chancen, Zustand, Schlüssel und Teileschäden gelten weiterhin.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Fahrzeuge und Gewichtung",
     "IGUI_MVSC_Zone_advertising": "Werbung",

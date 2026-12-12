@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "La part est relative à la liste de cette zone, pas la chance par place.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Paramètres d'apparition",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Chance d'apparition fixée par le jeu ; ce réglage est sans effet ici.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Probabilité fixe",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Dans les embouteillages, la chance par place est fixée par le moteur du jeu ; ni Chance d'apparition par place ni le multiplicateur sandbox ne la modifient. <LINE> Les poids des véhicules, les chances brûlés/spéciaux, l'état, les clés et les dégâts de pièces restent actifs.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Véhicules et poids",
     "IGUI_MVSC_Zone_advertising": "Publicité",

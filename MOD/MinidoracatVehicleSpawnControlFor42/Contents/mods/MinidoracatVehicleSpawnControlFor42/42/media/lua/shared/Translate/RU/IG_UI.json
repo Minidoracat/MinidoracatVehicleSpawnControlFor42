@@ -324,7 +324,7 @@
     "IGUI_MVSC_ZoneShareNote": "Доля показывает соотношение внутри списка зоны, а не шанс на парковочное место.",
     "IGUI_MVSC_ZoneSourcePill": "%1 %2 (%3)",
     "IGUI_MVSC_ZoneSpawnSettings": "Настройки появления",
-    "IGUI_MVSC_ZoneTrafficRateFixed": "Шанс появления задан игрой; этот параметр здесь не действует.",
+    "IGUI_MVSC_ZoneTrafficRateFixed": "Шанс задан игрой",
     "IGUI_MVSC_ZoneTrafficRateFixedTip": "Шанс на место в пробках жёстко задан движком игры; ни Шанс появления на место, ни множитель песочницы на него не влияют. <LINE> Веса моделей, шансы сгоревших и спецмашин, состояние, ключи и урон деталей действуют как обычно.",
     "IGUI_MVSC_ZoneVehiclesTitle": "Транспорт и веса",
     "IGUI_MVSC_Zone_advertising": "Реклама",
