@@ -277,7 +277,7 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3812410742
 [/list]
 [h3]設定檔改了沒生效？[/h3]
 [list]
-[*] 看 status.json 或面板「設定檔同步」分頁列出的錯誤；寫錯時會保留原本的設定。
+[*] 看 status.json 或面板「設定檔同步」分頁列出的錯誤。檔案有錯時會保留原本生效的設定，面板也不會覆寫檔案。請先修好 config.json，再套用或還原。
 [*] 伺服器沒有玩家在線、又設定了「沒人時暫停」的話，要等有人上線才會套用。
 [/list]
 [h3]剛裝了新的車輛 MOD，不想它馬上出現？[/h3]

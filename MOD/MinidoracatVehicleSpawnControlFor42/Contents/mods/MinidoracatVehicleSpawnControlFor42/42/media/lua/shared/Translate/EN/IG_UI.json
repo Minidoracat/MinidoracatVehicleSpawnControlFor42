@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "When",
     "IGUI_MVSC_ColZones": "Zones",
     "IGUI_MVSC_CommandFailed": "The server could not complete the action. Check the server log.",
+    "IGUI_MVSC_ConfigInvalid": "Fix the errors in config.json on the server, then try again.",
     "IGUI_MVSC_ConfigTooLarge": "Settings too large to send. Edit the server configuration file instead.",
     "IGUI_MVSC_Composition": "Vehicle mix by source",
     "IGUI_MVSC_ConfirmBatchDisable": "These %1 vehicles will stop spawning in every zone. You can still discard this before applying.",

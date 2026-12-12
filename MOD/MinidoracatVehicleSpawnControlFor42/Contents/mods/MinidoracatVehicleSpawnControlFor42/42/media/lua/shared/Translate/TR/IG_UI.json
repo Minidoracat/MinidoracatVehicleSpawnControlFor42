@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "Zaman",
     "IGUI_MVSC_ColZones": "Bölgeler",
     "IGUI_MVSC_CommandFailed": "Sunucu işlemi tamamlayamadı. Sunucu günlüğünü kontrol edin.",
+    "IGUI_MVSC_ConfigInvalid": "Sunucudaki config.json dosyasındaki hataları düzeltip tekrar deneyin.",
     "IGUI_MVSC_ConfigTooLarge": "Ayarlar gönderilemeyecek kadar büyük. Sunucu yapılandırma dosyasını düzenleyin.",
     "IGUI_MVSC_Composition": "Kaynağa göre araç dağılımı",
     "IGUI_MVSC_ConfirmBatchDisable": "Bu %1 araç artık hiçbir bölgede çıkmayacak. Uygulamadan önce bunu hâlâ iptal edebilirsiniz.",

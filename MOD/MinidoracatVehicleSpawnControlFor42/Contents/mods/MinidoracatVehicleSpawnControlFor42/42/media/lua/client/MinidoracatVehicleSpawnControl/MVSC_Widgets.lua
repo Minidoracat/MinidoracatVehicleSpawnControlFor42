@@ -480,7 +480,12 @@ function W.list(parent, x, y, w, h, rowH, drawFn, target, onClick)
     l.itemheight = rowH
     l.drawBorder = false
     l.backgroundColor = { r = 0, g = 0, b = 0, a = 0 }
-    l.doDrawItem = drawFn
+    -- 原版的畫面外略過在 doDrawItem 內；自繪時也要回傳實際列高，半列仍要畫。
+    l.doDrawItem = function(list, y, item)
+        local top = y + list:getYScroll()
+        if top >= list.height or top + item.height <= 0 then return y + item.height end
+        return drawFn(list, y, item)
+    end
     if target then l:setOnMouseDownFunction(target, onClick) end
     parent:addChild(l)
     return l
@@ -792,8 +797,6 @@ function Picker.drawRow(list, y, item)
     local r = item.item
     local fh = U.fontH(UIFont.Small)
     local h = r.h or list.itemheight
-    -- 同車輛清單：W.list 換掉了原版跳過畫面外列的 doDrawItem，自己跳（提示只有看得到的列會被滑到）
-    if y + list:getYScroll() + h <= 0 or y + list:getYScroll() >= list.height then return y + h end
     if r.header then
         local fitH = U.fit(r.header, math.max(0, list:getWidth() - 24), UIFont.Small)
         item.tooltip = fitH ~= r.header and r.header or nil -- 原版清單滑過顯示 item.tooltip（ISScrollingListBox.lua:415-416）

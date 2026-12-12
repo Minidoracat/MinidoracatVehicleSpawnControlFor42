@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "Wann",
     "IGUI_MVSC_ColZones": "Zonen",
     "IGUI_MVSC_CommandFailed": "Der Server konnte den Vorgang nicht abschließen. Siehe Server-Log.",
+    "IGUI_MVSC_ConfigInvalid": "Behebe die Fehler in der Datei config.json auf dem Server und versuche es erneut.",
     "IGUI_MVSC_ConfigTooLarge": "Zu viele Daten zum Senden. Bearbeite die Konfigurationsdatei auf dem Server.",
     "IGUI_MVSC_Composition": "Fahrzeugmix nach Quelle",
     "IGUI_MVSC_ConfirmBatchDisable": "Diese %1 Fahrzeuge spawnen dann in keiner Zone mehr. Du kannst das vor dem Anwenden noch verwerfen.",

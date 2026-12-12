@@ -362,7 +362,7 @@ function Tab:onToggle(on)
 end
 
 function Tab:onReload()
-    C.request()
+    if not (C.applying or C.loading) then C.request() end
 end
 
 function Tab:refresh()
@@ -463,6 +463,7 @@ function Tab:prerender()
     self.toggle:setOn(on)
     self.toggle:setLabel(T(on and "RespawnToggleOn" or "RespawnToggleOff", nil, nil, nil, nil))
     self.toggle:setUsable(C.draft ~= nil)
+    self.reloadBtn:setUsable(not (C.applying or C.loading))
     for i, s in ipairs(self.steppers) do s.opts.tip = Tab.ROWS[i].tip() end
     local tip = self:isMouseOver() and self:hoverTip(self:getMouseX(), self:getMouseY()) or nil
     W.tip(self, tip)

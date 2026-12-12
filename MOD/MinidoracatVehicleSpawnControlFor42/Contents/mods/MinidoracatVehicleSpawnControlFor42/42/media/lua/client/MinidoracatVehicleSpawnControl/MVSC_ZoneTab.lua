@@ -1242,8 +1242,6 @@ local function formatEffWeight(effVal, sm, vm)
 end
 
 function Tab.drawVehicleRow(list, y, item)
-    -- 同車輛清單：W.list 換掉了原版跳過畫面外列的 doDrawItem，自己跳
-    if y + list:getYScroll() + list.itemheight <= 0 or y + list:getYScroll() >= list.height then return y + list.itemheight end
     local tab = list.tab
     local full = item.item.full
     local v = C.data.catalog[full]

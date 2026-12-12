@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "日時",
     "IGUI_MVSC_ColZones": "エリア",
     "IGUI_MVSC_CommandFailed": "サーバーで操作を完了できませんでした。サーバーのログを確認してください。",
+    "IGUI_MVSC_ConfigInvalid": "サーバーの config.json のエラーを修正してから、もう一度お試しください。",
     "IGUI_MVSC_ConfigTooLarge": "設定が大きすぎて送信できません。サーバーの設定ファイルを編集してください。",
     "IGUI_MVSC_Composition": "提供元ごとの構成",
     "IGUI_MVSC_ConfirmBatchDisable": "この %1 車種はどのエリアにも出現しなくなります。適用するまでは取り消せます。",

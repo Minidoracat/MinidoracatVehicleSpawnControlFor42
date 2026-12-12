@@ -915,7 +915,7 @@ end
 -- 生成到身邊失敗的原因（N.handlers.spawn、R.spawnNear）→ 翻譯鍵；其餘（unknown、rejected）用 SpawnFailed
 local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling",
     denied = "SpawnDenied", command = "CommandFailed" }
-local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "ApplyTimeout" }
+local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "ApplyTimeout", invalidFile = "ConfigInvalid" }
 
 function P:onEvent(event, args)
     if event == "loaded" then

@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "Cuándo",
     "IGUI_MVSC_ColZones": "Zonas",
     "IGUI_MVSC_CommandFailed": "El servidor no pudo completar la operación. Revisa el log del servidor.",
+    "IGUI_MVSC_ConfigInvalid": "Corrige los errores de config.json en el servidor y vuelve a intentarlo.",
     "IGUI_MVSC_ConfigTooLarge": "La configuración es demasiado grande para enviarla. Edita el archivo del servidor.",
     "IGUI_MVSC_Composition": "Mezcla de vehículos por origen",
     "IGUI_MVSC_ConfirmBatchDisable": "Estos %1 vehículos dejarán de aparecer en todas las zonas. Aún puedes descartarlo antes de aplicar.",

@@ -277,7 +277,7 @@ The files live in the Zomboid folder under [b]Lua/MinidoracatVehicleSpawnControl
 [/list]
 [h3]My config edit did not apply?[/h3]
 [list]
-[*] Check the errors in status.json or on the panel's Config file tab; a mistake keeps the previous settings.
+[*] Check status.json or the panel's Config file tab for errors. If the file is invalid, the previous settings stay in effect and the panel will not overwrite the file. Fix config.json before applying or restoring settings.
 [*] If no player is online and PauseEmpty is on, it applies once someone joins.
 [/list]
 [h3]I just installed a vehicle mod and do not want it to appear yet?[/h3]

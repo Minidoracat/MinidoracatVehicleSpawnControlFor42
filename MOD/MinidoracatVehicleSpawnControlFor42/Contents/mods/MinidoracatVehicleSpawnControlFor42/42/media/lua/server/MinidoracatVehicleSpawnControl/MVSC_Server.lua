@@ -282,7 +282,9 @@ end
 function S.saveStatus()
     local warnings = S.status.warnings
     local message = "failed to write " .. S.STATUS
-    if warnings[#warnings] == message then warnings[#warnings] = nil end
+    for i = #warnings, 1, -1 do
+        if warnings[i] == message then table.remove(warnings, i) end
+    end
     if not writeJson(S.STATUS, S.status) then
         warnings[#warnings + 1] = message
         print(M.LOG .. "config warning: " .. message)
@@ -430,6 +432,10 @@ function S.applyText(text, source, opts)
         if prevDisk ~= nil and prevDisk ~= S.lastText then
             print(M.LOG .. "refused to overwrite externally modified " .. S.CONFIG)
             return false, { S.CONFIG .. " changed on disk" }, "conflict"
+        end
+        -- 輪詢也會記住被拒收的檔案，避免每分鐘重報；讀過不代表可以覆寫。
+        if prevDisk ~= nil and not S.status.ok then
+            return false, S.status.errors, "invalidFile"
         end
         prevLastText = S.lastText
         expected = normalizeText(text)

@@ -789,6 +789,10 @@ do
     local userBroken = "{ broken // user external"
     cfgWrites = 0; bootFresh(userBroken, countCfgWriter)
     check(cfgWrites == 0 and FS[S.CONFIG] == userBroken, "開服遇使用者外部壞檔絕不覆寫")
+    bootFresh(userBroken, function() return nil end)
+    S.saveStatus()
+    check(not hasWarn(S.STATUS) and hasWarn(S.STATE) and hasWarn(S.CATALOG) and not readJson(S.STATUS).ok,
+        "開服拒收壞檔又無法寫入任何副檔：恢復後只清除所有狀態檔寫入警告")
 
     -- S.init 途中 M.build／writeLive 拋 Lua 例外：預先排程可重試、不記失敗檔為 lastText、重試不重拍已改動的 live 表
     do
@@ -1257,6 +1261,20 @@ do
     check(reply.stale and reply.cmd == "restore" and S.state.revision == rev + 1
         and FS[S.CONFIG] == external and VehicleZoneDistribution.police.spawnRate == 24, "還原也不能蓋掉尚未輪詢的檔案")
     Cl.request()
+    local bad = '{"schema":1, "zones":'
+    FS[S.CONFIG] = bad
+    Cl.setParam("police", "spawnRate", 63)
+    Cl.apply(nil)
+    check(results[#results].reason == "invalidFile" and FS[S.CONFIG] == bad and S.state.revision == rev + 1
+        and Cl.paramOf("police", "spawnRate") == 63, "手改檔語法錯誤：面板不能蓋掉原檔，保留草稿")
+    Cl.discard()
+    local count = #results
+    Cl.restore(rev)
+    check(#results == count + 1 and results[#results].reason == "invalidFile" and FS[S.CONFIG] == bad,
+        "上次輪詢已拒收的檔案：還原也不能蓋掉")
+    FS[S.CONFIG] = external
+    advance(61000)
+    check(S.status.ok and VehicleZoneDistribution.police.spawnRate == 24, "修好檔案後恢復套用")
 end
 
 print("情境十六：toRaw／changes 往返（M.diff 已移除）")
@@ -1576,6 +1594,19 @@ do
         arOrig(held)
         check(Cl.draft.newVehicles == "disable" and Cl.isEnabled(car) and #Cl.changes() == 1
             and Cl.changes()[1].b == true, "還原途中重新啟用新車，跨到預設停用政策後仍保留啟用意圖")
+        Cl.discard()
+        Cl.setNewVehicles("keep")
+        Cl.apply(nil)
+        local keep = S.state.revision
+        Cl.setNewVehicles("disable")
+        Cl.apply(nil)
+        Cl.handlers.applyResult = function(a) held = a end
+        Cl.restore(keep)
+        Cl.handlers.applyResult = arOrig
+        Cl.setEnabled(car, true)
+        arOrig(held)
+        check(Cl.draft.newVehicles == "keep" and Cl.isEnabled(car) and not Cl.hasChanges(),
+            "還原至預設啟用時，途中啟用的新車不應留下多餘的覆寫")
         S.info.isNew[car] = saveNew
         Cl.discard()
         Cl.setNewVehicles("keep")

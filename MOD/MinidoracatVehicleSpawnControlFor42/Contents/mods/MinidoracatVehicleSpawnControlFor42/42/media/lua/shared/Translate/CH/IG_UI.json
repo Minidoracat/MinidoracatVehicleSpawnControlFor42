@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "時間",
     "IGUI_MVSC_ColZones": "區域",
     "IGUI_MVSC_CommandFailed": "伺服器無法完成操作，請查看伺服器紀錄。",
+    "IGUI_MVSC_ConfigInvalid": "伺服器設定檔有誤。請先修正 config.json，再重試。",
     "IGUI_MVSC_ConfigTooLarge": "設定太大，無法從多人面板送出。請直接編輯伺服器設定檔。",
     "IGUI_MVSC_Composition": "車型組成（依來源）",
     "IGUI_MVSC_ConfirmBatchDisable": "這 %1 款車將不再於任何區域生成。套用前都還能放棄。",

@@ -115,7 +115,7 @@ local function applyConfig(player, text, source)
         if before ~= S.state.revision then
             return { ok = false, stale = true, cmd = source == "panel" and "apply" or "restore", revision = S.state.revision }
         end
-        reason = "save"
+        reason = S.status.ok and "save" or "invalidFile"
     end
     local failure = { ok = false, revision = S.state.revision, reason = reason }
     if not reason then failure.errors = errors end

@@ -1766,8 +1766,6 @@ function Tab.drawSourceRow(list, y, item)
 end
 
 function Tab.drawVehicleRow(list, y, item)
-    -- W.list 換掉了原版會跳過畫面外列的 doDrawItem（ISScrollingListBox.lua:309-311）：車款可能上千列，自己跳
-    if y + list:getYScroll() + list.itemheight <= 0 or y + list:getYScroll() >= list.height then return y + list.itemheight end
     local d = item.item
     local tab = list.tab
     local fh = U.fontH(UIFont.Small)

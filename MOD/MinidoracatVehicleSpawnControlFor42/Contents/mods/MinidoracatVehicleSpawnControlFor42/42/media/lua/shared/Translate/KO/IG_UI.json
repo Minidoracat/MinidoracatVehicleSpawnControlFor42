@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "시간",
     "IGUI_MVSC_ColZones": "구역",
     "IGUI_MVSC_CommandFailed": "서버가 작업을 완료하지 못했습니다. 서버 로그를 확인하세요.",
+    "IGUI_MVSC_ConfigInvalid": "서버의 config.json 파일에서 오류를 수정한 후 다시 시도하세요.",
     "IGUI_MVSC_ConfigTooLarge": "설정이 너무 커서 보낼 수 없습니다. 서버 설정 파일을 직접 편집하세요.",
     "IGUI_MVSC_Composition": "출처별 차량 구성",
     "IGUI_MVSC_ConfirmBatchDisable": "이 차량 %1대는 모든 구역에서 더 이상 생성되지 않습니다. 적용하기 전에는 아직 되돌릴 수 있습니다.",

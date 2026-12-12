@@ -55,6 +55,7 @@
     "IGUI_MVSC_ColWhen": "Когда",
     "IGUI_MVSC_ColZones": "Зоны",
     "IGUI_MVSC_CommandFailed": "Сервер не смог выполнить операцию. Проверьте лог сервера.",
+    "IGUI_MVSC_ConfigInvalid": "Исправьте ошибки в файле config.json на сервере и повторите попытку.",
     "IGUI_MVSC_ConfigTooLarge": "Слишком много данных для отправки. Измените файл настроек сервера.",
     "IGUI_MVSC_Composition": "Состав транспорта по источникам",
     "IGUI_MVSC_ConfirmBatchDisable": "Эти машины (%1) перестанут появляться во всех зонах. До применения это ещё можно отменить.",
