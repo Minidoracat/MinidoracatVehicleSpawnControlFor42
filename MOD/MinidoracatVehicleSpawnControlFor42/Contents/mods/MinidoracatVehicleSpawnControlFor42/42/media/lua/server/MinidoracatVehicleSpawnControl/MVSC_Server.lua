@@ -393,13 +393,24 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
     else
         S.lastText = prevLastText
     end
-    print(M.LOG .. "failed to restore previous " .. S.CONFIG)
+    local warning = "failed to restore previous " .. S.CONFIG .. "; verify the file before restarting"
+    print(M.LOG .. warning)
+    local warnings = S.status.warnings
+    local found = false
+    for _, w in ipairs(warnings) do
+        if w == warning then found = true; break end
+    end
+    if not found then warnings[#warnings + 1] = warning end
+    S.saveStatus()
     return false
 end
 
+-- 已拒收的外部檔案要保護；自己初次建檔留下的殘檔則允許管理員重新儲存。
+local rejectedText
+
 -- 解析＋驗證＋套用一份設定檔文字。失敗時保留目前生效的設定（也不寫檔）。
 -- opts.write＝驗證通過後才寫入 config.json（面板套用、還原）；opts.user＝操作者（變更紀錄）。
--- 回 ok, errors（config.json 寫入失敗時第 3 個回傳值為 "save"；寫入前磁碟已變更時為 "conflict"）。
+-- 第三個回傳值：寫入失敗 "save"、磁碟已變更 "conflict"、外部檔案被拒收 "invalidFile"。
 function S.applyText(text, source, opts)
     opts = opts or {}
     local raw, perr = M.jsonDecode(text)
@@ -411,7 +422,10 @@ function S.applyText(text, source, opts)
     end
     if not cfg then
         for _, e in ipairs(errors) do print(M.LOG .. "config rejected (" .. source .. "): " .. e) end
-        if not opts.write then writeStatus(false, source, errors, warnings) end -- 面板送錯只回給送的人，不蓋掉檔案狀態
+        if not opts.write then -- 面板送錯只回給送的人，不蓋掉檔案狀態
+            rejectedText = text
+            writeStatus(false, source, errors, warnings)
+        end
         notify(false, source, errors)
         return false, errors, nil
     end
@@ -433,8 +447,7 @@ function S.applyText(text, source, opts)
             print(M.LOG .. "refused to overwrite externally modified " .. S.CONFIG)
             return false, { S.CONFIG .. " changed on disk" }, "conflict"
         end
-        -- 輪詢也會記住被拒收的檔案，避免每分鐘重報；讀過不代表可以覆寫。
-        if prevDisk ~= nil and not S.status.ok then
+        if prevDisk ~= nil and prevDisk == rejectedText then
             return false, S.status.errors, "invalidFile"
         end
         prevLastText = S.lastText
@@ -464,6 +477,7 @@ function S.applyText(text, source, opts)
         pendingRestore = nil
         S.lastText = writtenReadBack
     end
+    rejectedText = nil
     S.cfg = cfg
     if not unchanged then S.state.revision = S.state.revision + 1 end
     if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
@@ -541,16 +555,17 @@ local function applyBoot(text)
     local bootError
     if text == nil then
         local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
-        local ok, readBack = writeVerified(S.CONFIG, defaultText)
+        local ok, readBack, reason = writeVerified(S.CONFIG, defaultText)
         if ok then
             text = readBack
             print(M.LOG .. "created default " .. S.CONFIG)
         else
             bootError = "failed to create default " .. S.CONFIG
             print(M.LOG .. bootError)
-            local cur = readBack
-            if cur == nil then cur = S.readText(S.CONFIG) end
-            if isOwnOrPrefix(cur, normalizeText(defaultText)) then text = cur end
+            if reason ~= "open" then
+                local cur = readBack or S.readText(S.CONFIG)
+                if isOwnOrPrefix(cur, normalizeText(defaultText)) then text = cur end
+            end
         end
     end
     if bootError or not S.applyText(text, "boot", nil) then
@@ -599,7 +614,7 @@ function S.init()
         print(M.LOG .. "cannot read existing configuration, state or history; will retry on next poll")
         return
     end
-    pendingRestore = nil
+    pendingRestore, rejectedText = nil, nil
     S.state = loadState(stateText)
     S.history = loadHistory(historyText)
     for _, e in ipairs(S.history) do

@@ -433,6 +433,17 @@ do
             "無法回寫（" .. stub[2] .. "）：回 'save'，輪詢不把截斷檔當新設定")
     end
     do
+        local function recoveryWarnings()
+            local n = 0
+            for _, w in ipairs(readJson(S.STATUS).warnings) do
+                if string.find(w, S.CONFIG, 1, true) then n = n + 1 end
+            end
+            return n
+        end
+        check(recoveryWarnings() == 1, "寫入與回復都失敗時狀態檔應提醒重啟前核對設定，重試不重複警告")
+        check(panelApply(rateJson(46)) and recoveryWarnings() == 0, "設定成功重寫後移除回復失敗警告")
+    end
+    do
         -- 寫入截斷後回寫原檔的 close() 期間外部原子換入有效完整 JSON：不覆蓋也不吞進 lastText
         bootFresh(rateJson(35))
         local extRestore = rateJson(64)
@@ -776,6 +787,8 @@ do
         check(not createdLog and S.state.revision == 0 and S.status and S.status.ok == false
             and S.nextPoll ~= nil and live("parkingstall")["Base.CarNormal"].spawnChance == 20 and resets == rNow,
             "S.init 寫預設失敗（" .. m[1] .. "）：不印 created default、不記成功修訂且輪詢不誤套殘檔")
+        check(panelApply(rateJson(39)) and S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 39,
+            "初次建立中斷後，恢復寫入時可由管理員從面板重新儲存（" .. m[1] .. "）")
     end
     do
         local extBoot = rateJson(61)
@@ -789,6 +802,26 @@ do
     local userBroken = "{ broken // user external"
     cfgWrites = 0; bootFresh(userBroken, countCfgWriter)
     check(cfgWrites == 0 and FS[S.CONFIG] == userBroken, "開服遇使用者外部壞檔絕不覆寫")
+    do
+        local function rejectedAtBoot()
+            local ok, _, reason = panelApply(rateJson(72))
+            return not ok and reason == "invalidFile" and FS[S.CONFIG] == defPrefix
+        end
+        bootFresh(defPrefix)
+        check(rejectedAtBoot(), "開服前已存在同樣的半截檔案，也不得當成自己的殘檔")
+        bootFresh(nil, function(p, c, a)
+            if p == S.CONFIG then FS[p] = defPrefix; return nil end
+            return realWriter(p, c, a)
+        end)
+        advance(61000)
+        check(rejectedAtBoot(), "初次建立時沒取得 writer 不得覆寫服主另存的同內容檔案")
+        bootFresh(nil, truncWriter(function(p) return p == S.CONFIG end, defPrefix))
+        FS[S.CONFIG] = rateJson(44)
+        advance(61000)
+        FS[S.CONFIG] = defPrefix
+        advance(61000)
+        check(rejectedAtBoot(), "初次建立失敗後檔案已換過，舊片段不能再由面板覆寫")
+    end
     bootFresh(userBroken, function() return nil end)
     S.saveStatus()
     check(not hasWarn(S.STATUS) and hasWarn(S.STATE) and hasWarn(S.CATALOG) and not readJson(S.STATUS).ok,
