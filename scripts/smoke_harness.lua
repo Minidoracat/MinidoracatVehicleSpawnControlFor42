@@ -490,23 +490,50 @@ do
         check(S.state.revision == revNil + 1 and VehicleZoneDistribution.parkingstall.spawnRate == 63,
             "寫後讀回 nil 恢復可讀後，下輪 S.poll() 正常讀取外部新檔")
 
-        for _, partial in ipairs({ false, true }) do
-            bootFresh(rateJson(35))
-            local old = S.state.revision
-            local sent = rateJson(70)
-            local wrote = false
-            local ok, _, reason = withReader(function(p, create)
-                if p == S.CONFIG and wrote then return nil end
+        local function applyWithoutReadback(writer)
+            local tried = false
+            return withReader(function(p, create)
+                if p == S.CONFIG and tried then return nil end
                 return realReader(p, create)
             end, function()
                 return withWriter(function(p, c, a)
-                    if p == S.CONFIG then
-                        wrote = true
-                        if partial then return truncWriter(function() return true end, sent:sub(1, 17))(p, c, a) end
-                    end
-                    return realWriter(p, c, a)
-                end, function() return panelApply(sent) end)
+                    if p ~= S.CONFIG then return realWriter(p, c, a) end
+                    tried = true
+                    return writer(p, c, a)
+                end, function() return panelApply(rateJson(70)) end)
             end)
+        end
+        do
+            bootFresh(rateJson(35))
+            local old = S.state.revision
+            local ok, _, reason = applyWithoutReadback(function() return nil end)
+            FS[S.CONFIG] = rateJson(70)
+            advance(61000)
+            check(not ok and reason == "save" and S.state.revision == old + 1
+                and VehicleZoneDistribution.parkingstall.spawnRate == 70 and FS[S.CONFIG] == rateJson(70),
+                "從未取得 writer：服主隨後換入同一份備份也不得回滾")
+        end
+
+        do
+            bootFresh(rateJson(35))
+            local old, n = S.state.revision, #S.history
+            FS[S.CONFIG] = nil
+            local ok = applyWithoutReadback(realWriter)
+            withReader(function(p, create)
+                if p == S.CONFIG and FS[p] ~= rateJson(70) then return nil end
+                return realReader(p, create)
+            end, S.poll)
+            advance(61000)
+            check(not ok and S.state.revision == old and #S.history == n and S.lastText == S.readText(S.CONFIG)
+                and M.jsonDecode(S.lastText).zones.parkingstall.spawnRate == 35,
+                "缺檔時用生效設定復原，即使回寫後再度讀不到，也不能把自己的復原當成新修訂")
+        end
+
+        local cut = truncWriter(function() return true end, rateJson(70):sub(1, 17))
+        for _, partial in ipairs({ false, true }) do
+            bootFresh(rateJson(35))
+            local old = S.state.revision
+            local ok, _, reason = applyWithoutReadback(partial and cut or realWriter)
             advance(61000)
             advance(61000)
             check(not ok and reason == "save" and S.state.revision == old

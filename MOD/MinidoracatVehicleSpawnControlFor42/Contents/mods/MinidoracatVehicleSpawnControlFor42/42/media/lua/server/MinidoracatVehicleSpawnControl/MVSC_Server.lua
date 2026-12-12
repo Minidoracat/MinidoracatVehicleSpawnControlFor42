@@ -54,16 +54,12 @@ end
 function S.writeText(path, text)
     if not getFileWriter then
         print(M.LOG .. "cannot write " .. path)
-        return false
+        return false, "open"
     end
     local okO, w = pcall(getFileWriter, path, true, false)
-    if not okO then
-        print(M.LOG .. "cannot write " .. path .. ": " .. tostring(w))
-        return false
-    end
-    if not w then
-        print(M.LOG .. "cannot write " .. path)
-        return false
+    if not okO or not w then
+        print(M.LOG .. "cannot write " .. path .. (okO and "" or ": " .. tostring(w)))
+        return false, "open"
     end
     local okW, errW = pcall(w.write, w, text)
     local okC, errC = pcall(w.close, w)
@@ -94,9 +90,10 @@ local function isOwnOrPrefix(disk, expected)
 end
 
 -- LuaFileWriter 底層是 PrintWriter，寫入錯誤不拋例外也未暴露 checkError（LuaManager.java:6687-6720,12809-12826）；
--- 寫完讀回比對才能偵測靜默截斷或無法讀回。回傳 ok, readBack。
+-- 寫完讀回比對才能偵測靜默截斷或無法讀回。沒取得 writer 時不應復原別人另存的檔。
 local function writeVerified(path, text)
-    if not S.writeText(path, text) then return false, nil end
+    local ok, reason = S.writeText(path, text)
+    if not ok then return false, nil, reason end
     local readBack = S.readText(path)
     if readBack == nil or readBack ~= normalizeText(text) then
         print(M.LOG .. "write verification failed for " .. path)
@@ -388,7 +385,7 @@ local function restoreConfigFile(prevDisk, prevLastText, expected)
     local cur = readBack
     if cur == nil then cur = S.readText(S.CONFIG) end
     if cur == nil then
-        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected }
+        pendingRestore = { disk = prevDisk, lastText = prevLastText, expected = expected, fallback = normalizeText(fallback) }
     elseif isOwnOrPrefix(cur, expected) or isOwnOrPrefix(cur, normalizeText(fallback)) then
         S.lastText = cur
     else
@@ -436,12 +433,11 @@ function S.applyText(text, source, opts)
         end
         prevLastText = S.lastText
         expected = normalizeText(text)
-        local okWrite, readBack = writeVerified(S.CONFIG, text)
+        local okWrite, readBack, reason = writeVerified(S.CONFIG, text)
         if not okWrite then
-            -- writeVerified 已讀回外部非前綴內容時直接保留；其餘交由 restoreConfigFile 再讀確認
-            if readBack == nil or isOwnOrPrefix(readBack, expected) then
+            if reason ~= "open" and (readBack == nil or isOwnOrPrefix(readBack, expected)) then
                 restoreConfigFile(prevDisk, prevLastText, expected)
-            else
+            elseif readBack ~= nil then
                 print(M.LOG .. "skipped restoring " .. S.CONFIG .. ": file changed externally")
             end
             local saveErr = { "failed to write " .. S.CONFIG }
@@ -624,6 +620,10 @@ function S.poll()
     if pendingRestore then
         local old = pendingRestore
         pendingRestore = nil
+        if text == old.fallback then
+            S.lastText = text
+            return
+        end
         if isOwnOrPrefix(text, old.expected) then
             restoreConfigFile(old.disk, old.lastText, old.expected)
             return
