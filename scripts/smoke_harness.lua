@@ -49,6 +49,12 @@ end
 -- 假檔案系統：getFileWriter 只允許 ini/cfg/txt/log/json（LuaManager.java:1035），其他副檔名回 nil（家族 e2e.md 踩坑錄）
 local FS = {}
 function cacheFileExists(path) return FS[path] ~= nil end
+function getMyDocumentFolder() return "X:/fixture" end
+local function oldEngineFileExists(path)
+    assert(path:find("X:/fixture/mod_storage/minidoracatvehiclespawncontrolfor42/", 1, true) == 1)
+    return false
+end
+fileExists = oldEngineFileExists
 local ALLOWED = { ini = true, cfg = true, txt = true, log = true, json = true }
 function getFileReader(path, _)
     local text = FS[path]
@@ -56,13 +62,54 @@ function getFileReader(path, _)
     local lines, i = {}, 0
     for line in string.gmatch(text .. "\n", "(.-)\r?\n") do lines[#lines + 1] = line end
     if string.sub(text, -1) == "\n" then lines[#lines] = nil end
-    return { readLine = function() i = i + 1; return lines[i] end, close = function() end }
+    return {
+        readLine = function() i = i + 1; return lines[i] end,
+        skip = function(_, offset)
+            local pos = 0
+            while pos < offset and lines[i + 1] do
+                i = i + 1
+                pos = pos + #lines[i] + 1
+            end
+            return math.min(pos, #text)
+        end,
+        close = function() end,
+    }
 end
 function getFileWriter(path, _, append)
     local ext = string.match(path, "%.(%w+)$")
     if not ALLOWED[ext or ""] then return nil end
     local buf = append and (FS[path] or "") or ""
     return { write = function(_, s) buf = buf .. s end, close = function() FS[path] = buf end }
+end
+
+-- RC4 reader 逐檔回退，writer 開檔即截斷新根。宿主用 rawget 分辨實體檔，不用讀回推斷。
+local function privateStorage(legacy)
+    local original, oldRoot = FS, MinidoracatVehicleSpawnControl.STORAGE_ROOT
+    local current = setmetatable({}, { __index = legacy })
+    FS = current
+    local root = "mod_storage/minidoracatvehiclespawncontrolfor42/"
+    MinidoracatVehicleSpawnControl.STORAGE_ROOT = root
+    fileExists = function(path)
+        for prefix, files in pairs({ [root] = current, ["Lua/"] = legacy }) do
+            local full = "X:/fixture/" .. prefix
+            if string.sub(path, 1, #full) == full then return rawget(files, string.sub(path, #full + 1)) ~= nil end
+        end
+        error("unexpected path " .. path)
+    end
+    local storage = {
+        reader = function(_, path) return getFileReader(path, false) end,
+        writer = function(_, path)
+            local w = getFileWriter(path, true, false)
+            if w then current[path] = "" end
+            return w
+        end,
+        exists = function(_, path) return cacheFileExists(path) end,
+    }
+    getModStorage = function() return storage end
+    return function()
+        getModStorage, fileExists = nil, oldEngineFileExists
+        FS, MinidoracatVehicleSpawnControl.STORAGE_ROOT = original, oldRoot
+    end
 end
 
 -- 假車輛 script：來源由 getLoadedScriptBodies（modId、body 交錯）決定
@@ -302,6 +349,10 @@ local function asKahlua(fn)
     end
     local ok, err = pcall(fn)
     string.byte = realByte
+    -- 模擬結束後，磁碟也要換回 PUC Lua 看得懂的 UTF-8，否則下一次開服看到的備份開頭是控制字元。
+    for path, text in pairs(FS) do
+        if realByte(text, 1) == 1 then FS[path] = "\239\187\191" .. string.sub(text, 2) end
+    end
     if not ok then error(err, 0) end
 end
 for _, bom in ipairs({ { "\239\187\191", "UTF-8 三位元組", function(fn) fn() end }, { "\1", "Kahlua 的 U+FEFF", asKahlua } }) do
@@ -1051,6 +1102,168 @@ do
         local a, b = liveCars["Base.CarNormal"].spawnChance, liveCars["Base.PickUpTruck"].spawnChance
         check(a >= 1e-36 and b <= 1e36 and b == 2 * a and S.cfg.zones.police.weights["Base.CarNormal"] == scale,
             "整區極端權重交給 float 仍保留 1:2，原設定不動：" .. scale)
+    end
+
+    print("情境八之四：兩根、輪替、轉存中斷與雙重啟")
+    do
+        bootFresh(rateJson(1))
+        FS[S.CONFIG] = "[{}]"
+        advance(61000)
+        reboot()
+        reboot()
+        check(S.base and S.state.revision == 2, "已接受的寬鬆 JSON 輪詢備份後可重開，不加修訂")
+        bootFresh(rateJson(1))
+        for i = 2, 49 do panelApply(rateJson(i)) end
+        local old, original = FS, FS[S.HISTORY]
+        local oldSeen = readJson(S.STATE).firstSeen
+        local lastSlot = DIR .. "backups/config-10.json"
+        local function emptyNew() return next(FS) == nil end
+        local function stopped(label)
+            reboot()
+            check(not S.base and emptyNew() and old[S.HISTORY] == original, label)
+        end
+        for _, path in ipairs({ S.STATE, S.HISTORY }) do
+            local saved = old[path]
+            for _, bad in ipairs({ "", "null", "{", "[]", "{}", '{"revision":2,"firstSeen":null}',
+                '{"revision":2,"firstSeen":{"Base.CarNormal":"bad"}}', '[{"revision":1},false]' }) do
+                old[path] = bad
+                reboot()
+                check(not S.base and old[path] == bad, "舊版不覆寫損毀 " .. path .. " " .. bad)
+            end
+            old[path] = saved
+        end
+        fileExists = function(path) return path == "X:/fixture/mod_storage/minidoracatvehiclespawncontrolfor42/" .. S.CONFIG end
+        reboot()
+        check(not S.base and old[S.HISTORY] == original, "回退仍留 42.23 資料時不在舊根開另一條修訂線")
+        fileExists = oldEngineFileExists
+        reboot()
+        check(S.base and S.state.revision == 49, "停機移出新根後可回退再升級")
+        local finish = privateStorage(old)
+        local validState = old[S.STATE]
+        old[S.STATE] = nil
+        stopped("歷史有修訂卻缺 state：不得重建")
+        old[S.STATE] = validState
+        local slot = old[lastSlot]
+        old[lastSlot] = ""
+        stopped("最近可還原槽零長：不得搬一半")
+        for _, bad in ipairs({ '{"schema":2}', '{"newVehicles":"bogus"}', rateJson(101) }) do
+            old[lastSlot] = bad
+            stopped("有 JSON 但無法套用的槽不得當成可還原：" .. bad)
+        end
+        old[lastSlot] = slot
+        local status = old[S.STATUS]
+        local pending = M.jsonDecode(status)
+        pending.recoveryPending = true
+        old[S.STATUS] = M.jsonEncode(pending)
+        stopped("尚待復原的舊設定不得發布")
+        FS[S.STATUS] = status
+        reboot()
+        check(not S.base and rawget(FS, S.CONFIG) == nil and FS[S.STATUS] == status
+            and M.jsonDecode(old[S.STATUS]).recoveryPending, "單獨的新狀態不能替舊設定解除復原警告")
+        FS[S.STATUS] = nil
+        old[S.STATUS] = status
+        local oldCfg = old[S.CONFIG]
+        old[S.CONFIG] = "{"
+        stopped("壞舊設定不得在新根建預設")
+        old[S.CONFIG] = oldCfg
+        local probe = fileExists
+        fileExists = function() return nil end
+        stopped("實體根無法確認時零寫入")
+        fileExists = probe
+        withReader(function(path, create)
+            if path ~= S.HISTORY then return realReader(path, create) end
+            local i = 0
+            return { readLine = function()
+                i = i + 1
+                if i == 1 then return original end
+                return
+            end, close = function() end }
+        end, function() stopped("讀到合法 JSON 後 Java 中斷回零值：不是 EOF") end)
+        withWriter(truncWriter(function(path) return path == S.HISTORY end, "["), reboot)
+        check(not S.base and rawget(FS, S.HISTORY) == "[" and rawget(FS, S.CONFIG) == nil
+            and old[S.HISTORY] == original, "轉存歷史截斷：保留原文、不切主檔")
+        local partial = M.copy(FS)
+        reboot()
+        check(not S.base and rawget(FS, S.CONFIG) == nil and FS[S.HISTORY] == partial[S.HISTORY], "半套新檔重啟停寫")
+        for p in pairs(FS) do FS[p] = nil end
+        local receipt = DIR .. "storage.txt"
+        for _, failure in ipairs({ "open", "cut", "read" }) do
+            local before = resets
+            withReader(function(p, c)
+                if p == receipt and failure == "read" then return nil end
+                return realReader(p, c)
+            end, function()
+                withWriter(function(p, c, a)
+                    if p == receipt and failure == "open" then return nil end
+                    if p == receipt and failure == "cut" then return { write = function() end, close = function() end } end
+                    return realWriter(p, c, a)
+                end, reboot)
+            end)
+            check(not S.base and resets == before and rawget(FS, S.STATUS) == nil and old[S.HISTORY] == original,
+                "轉存確認失敗不宣告已套用：" .. failure)
+            reboot()
+            reboot()
+            check((failure == "read" and S.base and S.state.revision == 49) or (failure ~= "read" and not S.base),
+                "雙重啟只接受實際完整的收據：" .. failure)
+            for p in pairs(FS) do FS[p] = nil end
+        end
+        for p, text in pairs(old) do FS[p] = text end
+        FS[S.CONFIG] = rateJson(73)
+        reboot()
+        check(not S.base and FS[S.CONFIG] == rateJson(73) and old[S.CONFIG] == oldCfg, "未確認的雙根相反：兩邊都保留")
+        for p in pairs(FS) do FS[p] = nil end
+        reboot()
+        check(S.base and S.state.revision == 49 and #S.history == 49 and rawget(FS, S.HISTORY) == original
+            and rawget(FS, lastSlot) == slot and rawget(FS, S.CONFIG) == oldCfg
+            and S.state.firstSeen["MilPack.Scout"] == oldSeen["MilPack.Scout"], "純舊轉存保留原設定、首見、49 筆歷史與槽")
+        old[S.CONFIG] = rateJson(77)
+        reboot()
+        check(S.state.revision == 49 and VehicleZoneDistribution.parkingstall.spawnRate == 49,
+            "已驗證新根優先，忽略舊目錄相反設定")
+        FS[S.CONFIG] = rateJson(50)
+        advance(61000)
+        check(S.state.revision == 50 and S.history[50].slot == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 50,
+            "外部只改新檔：第 50 筆寫槽 1")
+        panelApply(rateJson(51))
+        check(S.state.revision == 51 and #S.history == 50 and S.history[1].revision == 2 and S.history[50].slot == 2
+            and old[S.HISTORY] == original, "第 51 筆只輪替最舊紀錄，不寫舊根")
+        local expired = M.ServerNet.handlers.restore(ME, { revision = 41 })
+        local restored = M.ServerNet.handlers.restore(ME, { revision = 42 })
+        check(not expired.ok and restored.ok and S.state.revision == 52 and VehicleZoneDistribution.parkingstall.spawnRate == 42,
+            "只可還原最近十版，還原 42 之後新增 52")
+        local hist, cfg = FS[S.HISTORY], FS[S.CONFIG]
+        reboot()
+        reboot()
+        check(S.base and S.state.revision == 52 and FS[S.HISTORY] == hist and FS[S.CONFIG] == cfg
+            and readJson(S.CATALOG).revision == 52 and readJson(S.STATUS).revision == 52, "雙重啟不重複寫修訂")
+        FS[S.HISTORY] = ""
+        local notify, notices = S.notify, 0
+        S.notify = function(ok, source) if not ok and source == "file" then notices = notices + 1 end end
+        local refused = M.ServerNet.handlers.apply(ME, { config = { schema = 1 } })
+        check(not refused.ok and refused.errors and refused.errors[1]:find(S.HISTORY, 1, true)
+            and FS[S.HISTORY] == "" and FS[S.CONFIG] == cfg, "執行中零長歷史不覆蓋，面板指明檔案")
+        FS[S.CONFIG] = rateJson(66)
+        advance(61000)
+        local failure = readJson(S.STATUS)
+        check(not failure.ok and failure.storageError == S.HISTORY and notices == 1 and S.state.revision == 52,
+            "輪詢拒寫在狀態檔及面板可見，不重複通知")
+        S.notify = notify
+        FS[S.CONFIG] = cfg
+        reboot()
+        check(not S.base and FS[S.HISTORY] == "", "零長新歷史不改讀舊根")
+        FS[S.HISTORY] = hist
+        reboot()
+        FS[lastSlot] = nil
+        check(not M.ServerNet.handlers.restore(ME, { revision = 49 }).ok, "刪新槽後不從舊根還原")
+        FS[S.CONFIG] = nil
+        advance(61000)
+        check(S.state.revision == 52 and not panelApply(rateJson(60)) and rawget(FS, S.CONFIG) == nil,
+            "刪新設定後輪詢與面板都不復活舊檔")
+        finish()
+        local finishClean = privateStorage({})
+        reboot()
+        check(S.base and S.state.revision == 1 and rawget(FS, S.CONFIG) and rawget(FS, S.HISTORY), "乾淨安裝只在新根建檔")
+        finishClean()
     end
 
     -- 還原進入前的完整環境
@@ -2435,6 +2648,79 @@ worldAge = worldAge - 10
 T.dir, T.enabledAt, T.cells = nil, nil, {}
 T.init()
 check(T.enabledAt == t0, "世界時間沒有多跑時照常讀回")
+do
+    local old, dir, prior = FS, T.dir, T.gen
+    local receipt = dir .. "storage.txt"
+    old[receipt] = "1\n" -- 從 42.23 回退整套存檔後再次升級
+    local finish = privateStorage(old)
+    T.dir, T.enabledAt, T.cells = nil, nil, {}
+    T.init()
+    local good = dir .. (prior % 2 == 0 and "tracker-a.txt" or "tracker-b.txt")
+    check(T.gen == prior and rawget(FS, good) == old[good] and T.enabledAt == t0, "舊世界足跡獨立轉存，保留另一份完整代數")
+    local marker = rawget(FS, receipt)
+    check(marker == "1\n", "舊根有收據仍須重新確認新根")
+    T.dir, FS[receipt] = nil, nil
+    local reads, reader = 0, getFileReader
+    getFileReader = function(path, create)
+        if path:find("tracker-", 1, true) then reads = reads + 1 end
+        return reader(path, create)
+    end
+    T.init()
+    getFileReader = reader
+    check(not T.dir and reads == 0, "未確認的兩套足跡先停寫，不整份載入")
+    FS[receipt] = marker
+    T.init()
+    check(T.dir == dir and T.gen == prior, "已驗證的足跡重開讀新根")
+    local writer = getFileWriter
+    getFileWriter = function(path)
+        return { write = function() end, close = function() FS[path] = "cut" end }
+    end
+    T.save(t1 + 910)
+    T.save(t1 + 920)
+    getFileWriter = writer
+    check(T.gen == prior and rawget(FS, good) == old[good], "足跡連續截斷不輪替完整槽")
+    FS[good] = ""
+    T.dir = nil
+    T.init()
+    check(not T.dir, "足跡兩份都壞不得用空資料覆寫")
+    FS[good], FS[newest] = nil, nil
+    T.init()
+    check(not T.dir and not rawget(FS, good), "已切換的足跡兩份都刪除也不復活舊根")
+    finish()
+    T.dir = dir
+    T.markAround(64, 16000, t1 + 930)
+    T.markAround(16000, 64, t1 + 930)
+    T.markRefilled(T.key(-1, 250), t1 + 930)
+    T.save(t1 + 931)
+    T.save(t1 + 932)
+    local gen = T.gen
+    local function reloadEdge()
+        T.dir, T.cells, T.refilled = nil, {}, {}
+        T.init()
+        return T.dir and T.gen == gen and T.cells[T.key(-1, 250)] and T.cells[T.key(250, -1)]
+            and T.refilled[T.key(-1, 250)] == t1 + 930
+    end
+    check(reloadEdge(), "足跡涵蓋原點兩軸外的格子，雙槽重開仍可讀")
+    for _, file in ipairs({ "tracker-a.txt", "tracker-b.txt" }) do
+        FS[dir .. file] = FS[dir .. file]:gsub("([cr]) %-1 250 ", "%1 -1 -65286 ")
+    end
+    check(reloadEdge(), "舊 Kahlua 負餘數的足跡與補車紀錄還原原鍵")
+    local a, b = dir .. "tracker-a.txt", dir .. "tracker-b.txt"
+    local keepA, keepB = FS[a], FS[b]
+    FS[a], FS[b], T.dir = "", "", nil
+    local snap, nextPoll, start = S.status, S.nextPoll, nowMs
+    S.status = { ok = true, warnings = {} }
+    S.nextPoll = nowMs + 1000000
+    advance(1)
+    local blocked = M.jsonDecode(FS[S.STATUS]).warnings[1]
+    check(not T.dir and blocked and blocked:find("respawn", 1, true), "足跡損壞會在狀態檔警告")
+    FS[a], FS[b] = keepA, keepB
+    advance(61000)
+    check(not T.dir, "不在一分鐘後重讀整張地圖")
+    advance(540000)
+    check(T.dir and not T.retryAt and #S.status.warnings == 0, "足跡重試成功後移除警告")
+    S.status, S.nextPoll, nowMs = snap, nextPoll, start
+end
 
 print("情境二十七：車位照引擎算法（方向、步距、重複區、塞車區、2 樓）")
 local reg = __classmetatables[IsoWorld.class].__index.registerVehiclesZone

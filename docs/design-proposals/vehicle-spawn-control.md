@@ -35,7 +35,9 @@
 
 ## 4. 資料模型
 
-### 4.1 設定檔：`Zomboid/Lua/MinidoracatVehicleSpawnControl/config.json`
+### 4.1 設定檔：`config.json`
+
+以下路徑相對於權威端的使用者目錄。42.22.2 在 `Lua/MinidoracatVehicleSpawnControl/`，42.23 起在 `mod_storage/minidoracatvehiclespawncontrolfor42/MinidoracatVehicleSpawnControl/`。升級、手動替換與回復步驟見 [README](../../README.md#設定檔)。
 
 管理員可直接編輯的唯一檔案。只記錄「和預設不同的地方」，沒寫到的就沿用原版／各 MOD 自己的設定。
 
@@ -80,9 +82,11 @@
 
 最近一次檢查的結果：是否成功、來源（`boot`／`file`）、修訂號、錯誤（JSON 語法錯誤帶行號、值錯誤帶路徑與改法）、warning、新偵測車輛清單。不進遊戲改檔時，看這個檔就知道有沒有生效。
 
-### 4.3 同步流程（見 `images/D-json-sync-flow.png`）
+### 4.3 同步流程（`images/D-json-sync-flow.png` 的路徑是 42.22 範例）
 
-1. 每次接受的設定都複製到 `backups/config-<1..10>.json`（依修訂號輪流覆寫最近 10 份；Lua 沒有刪檔 API，所以用固定槽）。
+開服先核對設定、狀態、變更紀錄與最近十版可還原的備份槽。只有舊資料時先轉存備份與歷史，再轉存狀態和設定；核對新根實體及讀回內容後才寫入並驗證 `storage.txt`。足跡在各自的世界目錄另作相同確認。新舊混用或尚未確認的兩套資料不自動拼接。轉存後輪詢、還原和復原不退回舊目錄。
+
+1. 每次接受的設定都複製到 `backups/config-<1..10>.json`（依修訂號輪流覆寫最近 10 份）。
 2. 伺服器每 60 秒（真實時間，用 `getTimestampMs` 節流，`LuaManager.java:9292`）讀一次 `config.json`，內容沒變就跳過。遊戲時間事件會隨日長設定變快變慢（`GameTime.java:635-644`），不拿來當計時器。輪詢掛在 `OnTick`：伺服器設定 `PauseEmpty=true`（預設）且沒有玩家在線時，`IngameState` 整個暫停、不跑 `OnTick`（`IngameState.java:1516-1520,1562-1563`），改檔要等有人上線才會套用（2026-10-03 E2E `reboot-mp` 實見）。
 3. 變了就解析與驗證；失敗時保留舊設定，錯誤寫進 `status.json` 與伺服器 log（面板上線後再通知線上管理員）。開服時設定檔就壞掉，則以原始分布啟動。
 4. 成功就改表 → `VehicleType.Reset()` → 修訂號加一 → 重寫 `catalog.json`／`status.json`（面板上線後通知線上管理員重新整理）。
@@ -216,7 +220,7 @@
 
 ### 9.4 紀錄與隱私
 
-- 足跡只寫伺服器本機檔 `Zomboid/Lua/MinidoracatVehicleSpawnControl/respawn/<世界名>/tracker-a.txt`、`tracker-b.txt`：每 300 秒輪流寫一份（單人存檔 `OnSave` 時也寫，`GameWindow.java:1020,1047`），檔頭檔尾帶代數，寫到一半當機就讀另一份。最後有人超過「門檻＋1 天」的格子、超過門檻的補車紀錄不寫回去。
+- 足跡只寫在第 4.1 節資料夾下的 `respawn/<世界名>/tracker-a.txt`、`tracker-b.txt`，每個世界首次載入各自核對轉存。每 300 秒輪流寫一份（單人存檔 `OnSave` 時也寫，`GameWindow.java:1020,1047`），確認結尾代數才進位，寫到一半當機就讀另一份。最後有人超過「門檻＋1 天」的格子、超過門檻的補車紀錄不寫回去。
 - 檔案格式（純文字，一行一筆）：第 1 行版本 `# MinidoracatVehicleSpawnControl respawn tracker v1`；第 2 行 `gen=代數 world=世界識別碼 enabledAt=開啟時間 savedAt=存檔時間 worldAge=世界年齡（遊戲小時）`；`c 格x 格y last start prev`（64×64 格的座標＝世界座標 ÷ 64；三個時間是 Unix 秒，prev 0＝開啟後這是第一次來訪）；`r 區塊x 區塊y 補車時間`（8×8 區塊）；最後一行 `end gen=代數`，沒有這行就當作沒寫完。沒有玩家名稱、帳號或確切座標。每次存檔整份重寫，不會越存越大。
 - 筆數上限：程式沒有另設上限，由地圖大小與保留時間決定。原版地圖 4065 個 256×256 的 cell＝65,040 個 64×64 格（玩家站在地圖邊緣時會多記外面兩圈，外框算到底 80,896 格），有車位的 8×8 區塊最多 20,125 個（停車區矩形重疊到的區塊數，2026-10-22 由 `objects.lua` 算）。一行最多 43 bytes（`c`）、23 bytes（`r`），所以檔案最大約 3.3–3.9 MB。地圖 MOD 每多一個 cell，最多多 16 行。Java 端 `getFileWriter` 是一般的 `FileOutputStream`（`LuaManager.java:6727-6763`），沒有大小限制。
 - 遊戲內實測（2026-10-22，Kahlua，單人 `--no-debug`，用真的 `T.save`／`T.init`）：5,000 格＋2,000 筆補車紀錄存一次 10 ms、讀 60 ms；20,000＋8,000 存 27 ms、讀 242 ms；整張地圖 65,040＋20,125 存 94 ms、讀 844 ms；80,896＋20,125 存 115 ms、讀 1,431 ms。存檔每 300 秒一次；讀檔只在開服後第一個 tick（兩份都讀，上面的讀檔時間含另一份較小的檔）。

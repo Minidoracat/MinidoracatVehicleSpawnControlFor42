@@ -13,7 +13,7 @@ local Review = MVSC_Review
 local T = U.T
 local PAD = W.PAD
 local IN = 12
-local CONFIG_FOLDER = "Zomboid/Lua/MinidoracatVehicleSpawnControl/"
+local CONFIG_FOLDER = "Zomboid/" .. M.STORAGE_ROOT .. "MinidoracatVehicleSpawnControl/"
 
 -- ---------------------------------------------------------------- 設定檔同步
 MVSC_SyncView = ISPanel:derive("MVSC_SyncView")

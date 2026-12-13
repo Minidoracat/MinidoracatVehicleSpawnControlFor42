@@ -160,11 +160,20 @@ https://steamcommunity.com/sharedfiles/filedetails/?id=3812410742
 [*] [b]單人[/b]：不檢查權限。
 [/list]
 === ⚙️ 設定檔位置與同步
-設定檔在 Zomboid 資料夾的 [b]Lua/MinidoracatVehicleSpawnControl/[/b]：
+看「設定檔同步」分頁的資料夾，路徑太長時把滑鼠移上去。專服改伺服器主機、合作改房主、單人改自己的 Zomboid 資料夾（Windows 預設 %USERPROFILE%/Zomboid；有 -cachedir 就用它取代 Zomboid）。
 [list]
-[*] [b]專用伺服器[/b]：伺服器主機的 Zomboid/Lua/MinidoracatVehicleSpawnControl/（啟動參數有指定 -cachedir 時，改用該目錄）
-[*] [b]開房合作（Co-op）與單人[/b]：開房玩家本機的 %USERPROFILE%/Zomboid/Lua/MinidoracatVehicleSpawnControl/
+[*] [b]42.22.2[/b]：Lua/MinidoracatVehicleSpawnControl/
+[*] [b]42.23 起[/b]：mod_storage/minidoracatvehiclespawncontrolfor42/MinidoracatVehicleSpawnControl/
 [/list]
+[h3]從 42.22 升級[/h3]
+[olist]
+[*] 先停服或退出遊戲，暫停改檔工具，將世界與兩處已有的整份資料夾備份到別處，包括備份槽和各世界的補車紀錄。
+[*] 只有舊資料時會先核對、轉存並讀回，保留原檔。補車紀錄依世界分開轉存。專服若要事先搬移，只搬本 MOD 的整份資料夾；新位置必須是空的，複製後逐檔核對，將舊資料夾另存到兩處以外。
+[*] 若兩處已有不同資料、紀錄損毀或搬移中斷，請停服查看主機日誌。無法確認時會暫停相應的載入。比對修訂、歷史、備份與足跡，確認完整的一套再開服，不要合併或兩邊都寫。
+[*] 之後只改新位置的 config.json，也要更新自動改檔工具。確認 status.json 是這次檢查、ok 為 true、修訂符合預期，重開不多一筆。
+[*] 回退前停服備份，核對修訂。把本 MOD 的 42.23 資料夾整份移到兩處以外，再還原匹配的遊戲、MOD、世界與舊版資料，避免下次升級讀不到回退期間的修改。
+[*] 若無完整備份且願意放棄歷史、還原槽與車款首見紀錄，停服封存兩處原件，只將確認有效的 config.json 放回使用中的空目錄，從修訂 1 重新開始。各世界的 respawn/ 另行核對保留。
+[/olist]
 [h3]資料夾裡的檔案[/h3]
 [table]
 [tr][th]檔案[/th][th]用途[/th][/tr]

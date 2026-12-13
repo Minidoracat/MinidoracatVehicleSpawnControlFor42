@@ -39,7 +39,20 @@ Project Zomboid Build 42 MOD。
 
 ## 設定檔
 
-位置：PZ 使用者目錄下的 `Lua/MinidoracatVehicleSpawnControl/`。專用伺服器是伺服器的使用者目錄（預設 `~/Zomboid`，Windows 為 `%USERPROFILE%\Zomboid`，可用 `-cachedir` 改）；單人是玩家自己的使用者目錄。
+看「設定檔同步」分頁的資料夾。專服改伺服器主機、合作改房主、單人改自己的 PZ 使用者目錄（預設 `~/Zomboid`，Windows 為 `%USERPROFILE%\Zomboid`；指定 `-cachedir` 時用它取代 `Zomboid`）。例如：
+
+- 42.22.2：`Zomboid/Lua/MinidoracatVehicleSpawnControl/config.json`
+- 42.23 起：`Zomboid/mod_storage/minidoracatvehiclespawncontrolfor42/MinidoracatVehicleSpawnControl/config.json`
+
+**升級與回復**
+
+1. 關服或退出遊戲，停止自動改檔，將世界與兩處已有的本 MOD 資料夾一起備份到別處，包含 `backups/` 和各世界的 `respawn/`。先查最後成功修訂和有無待復原警告。
+2. 只有舊資料時，載入會先核對設定、狀態、歷史及可還原的槽，轉存後讀回確認，最後才切換設定；補車足跡在各世界首次載入時另行處理。原檔保留。專服建議停機先複製整個本 MOD 資料夾到新位置旁的暫存目錄，逐檔比對大小、SHA-256，確認新目標不存在再改名就位，將舊目錄移到兩個搜尋位置之外。不要搬整棵 `Lua/`。
+3. 若兩處已有不同資料、轉存中斷或記錄損毀，先停機保留現場。不要按日期混拼、刪新檔或雙寫。對照備份、修訂、最近十個槽及足跡代數，確認一套完整資料後再啟動。無法確認時本 MOD 會暫停相應的初始化；請查主機日誌，舊的狀態檔不代表這次成功。
+4. 開服後只改目前版本的 `config.json`。例如將下例的 `spawnRate` 從 16 改成 18，在同一資料夾另存、確認原文與修訂仍相同再替換。看本次 `status.json` 的 `checkedAt`、`ok`、`revision` 和同修訂的 `catalog.json`，再重開確認未多一筆。`PauseEmpty` 開著時要有人在線才輪詢。
+5. 回退先停機備份變更，核對要保留的修訂。把本 MOD 的 42.23 資料夾整份移到兩個搜尋位置之外，再還原相配的遊戲、MOD、世界與 42.22 資料。否則再升級時，同名的新檔可能遮住回退期間的變更。
+
+如果找不到完整備份，而你願意放棄歷史、還原槽與車款首次出現的紀錄，請先停機封存兩處原件，只將確認有效的 `config.json` 放回使用中的空目錄，修訂會從 1 重新開始。另行核對並保留相符世界的 `respawn/`，不要混用不同存檔的足跡。
 
 | 檔案 | 用途 |
 |---|---|
@@ -48,6 +61,7 @@ Project Zomboid Build 42 MOD。
 | `status.json` | 唯讀：最近一次檢查是否成功、錯誤、警告與新偵測的車 |
 | `history.json`、`backups/` | 變更紀錄（最近 50 筆）與最近 10 份生效設定的備份 |
 | `state.json` | 內部狀態（修訂號、各車款第一次出現的時間），不要手改 |
+| `storage.txt` | 自動轉存確認記號，主目錄與各世界的足跡目錄分開記錄；請連同資料保留，不要自行建立 |
 
 ```json
 {
@@ -72,7 +86,7 @@ Project Zomboid Build 42 MOD。
 }
 ```
 
-實際權重＝區域權重 × 車款倍率 × 來源倍率；結果是 0 或被停用的車會從該區移除。權重是同一區內的相對比例，總車量由 `spawnRate` 決定。區域名要和 `catalog.json` 列的完全相同（大小寫也算）。各欄位的完整說明見 [STEAM_DISCUSSION_guide.md](STEAM_DISCUSSION_guide.md)。
+實際權重＝區域權重 × 車款倍率 × 來源倍率；結果是 0 或被停用的車會從該區移除。權重是同一區內的相對比例，總車量由 `spawnRate` 決定。區域名要和 `catalog.json` 列的完全相同（大小寫也算）。各欄位的完整說明見 [Steam 指南](STEAM_GUIDE.md)。
 
 ## 安裝
 

@@ -18,7 +18,7 @@ Adjust how many vehicles spawn in each zone and which ones, from an in-game pane
 [*] Multiplayer: admins open the vanilla Admin Panel and click the last button, "Vehicle Spawn Control"
 [*] Singleplayer: right-click the ground and choose "Vehicle Spawn Control"
 [*] Adjust vehicles or zones, press "Review and apply" and confirm the changes. Only newly generated areas use the new settings. Existing vehicles stay as they are
-[*] Rather not open the game? Edit the config file and save it; the change applies automatically
+[*] Edit the config file without opening the game. The folder changes in 42.23. Back up before upgrading; see the guide below.
 [/olist]
 
 [h2]✨ Features[/h2]

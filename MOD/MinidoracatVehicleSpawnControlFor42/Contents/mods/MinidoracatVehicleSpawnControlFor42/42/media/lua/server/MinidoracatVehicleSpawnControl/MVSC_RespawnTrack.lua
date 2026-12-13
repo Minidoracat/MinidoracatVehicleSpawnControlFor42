@@ -3,10 +3,10 @@
 --   （系統時鐘的秒數，LuaManager.java:9223-9225）：關服、PauseEmpty 暫停的時間照算，和日長設定無關。
 --   每格三個時間：last＝最後一次有人、start＝這次來訪開始、prev＝這次來訪前最後一次有人；超過 GAP 秒沒人靠近就算來訪結束。
 --   補車只問 quietBefore：「這次有人來之前，這一格空了多久」。單人的區塊要玩家走近才載入，那時這格已記成現在，所以不能只看 last。
---   紀錄只寫伺服器本機檔 Zomboid/Lua/MinidoracatVehicleSpawnControl/respawn/<世界名>/tracker-a|b.txt（兩份輪流寫，檔頭檔尾帶代數，
+--   紀錄只寫權威端 M.STORAGE_ROOT 下的 MinidoracatVehicleSpawnControl/respawn/<世界名>/tracker-a|b.txt（兩份輪流寫，檔頭檔尾帶代數，
 --   寫到一半當機就讀另一份）。不放全域 ModData：任何登入的玩家都能要走整張全域表（GlobalModDataRequestPacket.java:15,32、
 --   GlobalModData.java:171-205），這份紀錄等於全服玩家的行蹤。全域 ModData 只放隨機的世界識別碼，用來認出同名的另一個世界
---   （Zomboid/Lua 是整台機器共用、也不跟存檔回溯，家族 pitfalls.md「Lua 不能刪檔、不能改名」）。
+--   （同一 cachedir 共用、不跟存檔回溯）。
 if isClient() then return end
 require "MinidoracatVehicleSpawnControl/MVSC_Server"
 
@@ -29,7 +29,7 @@ T.enabledAt = nil    -- 秒；nil＝沒在記（關閉中）
 T.keepSeconds = 168 * 3600
 T.gen = 0
 
--- 鍵：64×64 格與 8×8 區塊都用 x * 65536 + y（世界座標為正，乘積遠小於 2^53）
+-- 足跡範圍可能跨過原點。拆鍵用 floor 的餘數；舊 Kahlua 的 % 對負數是負餘數。
 function T.key(x, y) return x * 65536 + y end
 
 function T.players()
@@ -125,24 +125,28 @@ local function parse(text)
     for line in string.gmatch(text, "[^\n]+") do lines[#lines + 1] = line end
     if lines[1] ~= HEADER or #lines < 3 then return nil end
     local head = lines[2]
-    local gen = tonumber(string.match(head, "gen=(%d+)"))
-    if not gen or lines[#lines] ~= "end gen=" .. string.format("%.0f", gen) then return nil end -- 沒寫完
-    local d = { gen = gen, world = string.match(head, "world=(%S+)"), enabledAt = tonumber(string.match(head, "enabledAt=(%d+)")) or 0,
-        worldAge = tonumber(string.match(head, "worldAge=([%d%.]+)")) or 0, cells = {}, refilled = {}, cellCount = 0, refillCount = 0 }
+    local gen, world, enabled, age = string.match(head, "^gen=(%d+) world=(%S+) enabledAt=(%d+) savedAt=%d+ worldAge=([%d%.]+)$")
+    if not gen or not tonumber(age) or lines[#lines] ~= "end gen=" .. gen then return nil end
+    local d = { gen = tonumber(gen), world = world, enabledAt = tonumber(enabled),
+        worldAge = tonumber(age), cells = {}, refilled = {}, cellCount = 0, refillCount = 0 }
+    local function savedKey(x, y)
+        local n = tonumber(y)
+        if n < 0 then n = n + 65536 end
+        return T.key(tonumber(x), n)
+    end
     for i = 3, #lines - 1 do
         local line = lines[i]
-        local cx, cy, last, start, prev = string.match(line, "^c (%d+) (%d+) (%d+) (%d+) (%d+)$")
+        local cx, cy, last, start, prev = string.match(line, "^c (%-?%d+) (%-?%d+) (%d+) (%d+) (%d+)$")
         if cx then
             local c = { last = tonumber(last), start = tonumber(start) }
             if tonumber(prev) > 0 then c.prev = tonumber(prev) end
-            d.cells[T.key(tonumber(cx), tonumber(cy))] = c
+            d.cells[savedKey(cx, cy)] = c
             d.cellCount = d.cellCount + 1
         else
-            local wx, wy, at = string.match(line, "^r (%d+) (%d+) (%d+)$")
-            if wx then
-                d.refilled[T.key(tonumber(wx), tonumber(wy))] = tonumber(at)
-                d.refillCount = d.refillCount + 1
-            end
+            local wx, wy, at = string.match(line, "^r (%-?%d+) (%-?%d+) (%d+)$")
+            if not wx then return nil end
+            d.refilled[savedKey(wx, wy)] = tonumber(at)
+            d.refillCount = d.refillCount + 1
         end
     end
     return d
@@ -154,9 +158,9 @@ end
 
 function T.save(now)
     if not T.dir then return end
-    T.gen = T.gen + 1
     T.savedAt = now
-    local gen = string.format("%.0f", T.gen)
+    local nextGen = T.gen + 1
+    local gen = string.format("%.0f", nextGen)
     local lines = { HEADER, "gen=" .. gen .. " world=" .. T.worldId .. string.format(" enabledAt=%.0f savedAt=%.0f worldAge=%.2f",
         T.enabledAt or 0, now, worldAge()) }
     local cellCut, refillCut = now - T.keepSeconds - 86400, now - T.keepSeconds
@@ -164,14 +168,18 @@ function T.save(now)
     for key, c in pairs(T.cells) do
         if c.last < cellCut then drop[#drop + 1] = key
         else
-            lines[#lines + 1] = string.format("c %.0f %.0f %.0f %.0f %.0f", math.floor(key / 65536), key % 65536, c.last, c.start, c.prev or 0)
+            local x = math.floor(key / 65536)
+            lines[#lines + 1] = string.format("c %.0f %.0f %.0f %.0f %.0f", x, key - x * 65536, c.last, c.start, c.prev or 0)
         end
     end
     for _, key in ipairs(drop) do T.cells[key] = nil end
     drop = {}
     for key, at in pairs(T.refilled) do
         if at < refillCut then drop[#drop + 1] = key
-        else lines[#lines + 1] = string.format("r %.0f %.0f %.0f", math.floor(key / 65536), key % 65536, at) end
+        else
+            local x = math.floor(key / 65536)
+            lines[#lines + 1] = string.format("r %.0f %.0f %.0f", x, key - x * 65536, at)
+        end
     end
     for _, key in ipairs(drop) do T.refilled[key] = nil end
     drop = {}
@@ -179,23 +187,40 @@ function T.save(now)
         if now - m.at > 3600 then drop[#drop + 1] = id end
     end
     for _, id in ipairs(drop) do T.marked[id] = nil end
-    lines[#lines + 1] = "end gen=" .. gen
-    S.writeText(T.dir .. (T.gen % 2 == 0 and "tracker-a.txt" or "tracker-b.txt"), table.concat(lines, "\n") .. "\n")
+    local footer = "end gen=" .. gen
+    lines[#lines + 1] = footer
+    lines[#lines + 1] = ""
+    local path = T.dir .. (nextGen % 2 == 0 and "tracker-a.txt" or "tracker-b.txt")
+    local text = table.concat(lines, "\n")
+    if S.writeText(path, text) and S.verifyFooter(path, #text - #footer - 1, footer) then
+        T.gen = nextGen
+    else
+        print(M.LOG .. "respawn: failed to verify " .. path .. "; keeping previous generation")
+    end
 end
 
 -- 第一個 tick 才做（世界時間與全域 ModData 都已載入）：認世界、讀兩份紀錄中較新且完整的那份
 function T.init()
     if T.dir then return end
     local world = tostring(getWorld():getWorld() or "world")
-    T.dir = "MinidoracatVehicleSpawnControl/respawn/" .. string.gsub(world, "[^%w%-_]", "_") .. "/"
+    local dir = "MinidoracatVehicleSpawnControl/respawn/" .. string.gsub(world, "[^%w%-_]", "_") .. "/"
+    local paths = { dir .. "tracker-a.txt", dir .. "tracker-b.txt" }
+    local files, legacy = S.readGroup(dir, paths)
+    if not files then return end
+    local best, file
+    for _, path in ipairs(paths) do
+        local d = parse(files[path])
+        if d and (not best or d.gen > best.gen) then best, file = d, string.sub(path, #dir + 1) end
+    end
+    if not best and (files[paths[1]] or files[paths[2]]) then
+        print(M.LOG .. "respawn: no complete tracker in " .. dir .. "; tracking suspended")
+        return
+    end
+    if legacy and not S.copyLegacy(dir, paths, files) then return end
+    T.dir = dir
     local md = ModData.getOrCreate(T.MODDATA)
     if type(md.worldId) ~= "string" then md.worldId = string.format("%.0f-%d", getTimestampMs(), ZombRand(1000000)) end
     T.worldId = md.worldId
-    local best, file
-    for _, f in ipairs({ "tracker-a.txt", "tracker-b.txt" }) do
-        local d = parse(S.readText(T.dir .. f))
-        if d and (not best or d.gen > best.gen) then best, file = d, f end
-    end
     if not best then return end
     T.gen = best.gen
     if best.world ~= T.worldId then

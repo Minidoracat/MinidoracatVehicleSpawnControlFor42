@@ -627,7 +627,22 @@ end
 local function onTick()
     if not S.base then return end
     local now = getTimestamp()
-    if not T.dir then T.init() end
+    if not T.dir then
+        -- 設定開服時損毀會暫用預設值，不可把它當成服主要清掉足跡。
+        if not S.status or not S.status.ok or now < (T.retryAt or 0) then return end
+        T.init()
+        if not T.dir then
+            -- 損毀的全地圖足跡可能耗時逾一秒才讀完，留時間讓服主核對。
+            local firstFailure = not T.retryAt
+            T.retryAt = now + 600
+            if firstFailure then S.saveStatus() end
+            return
+        end
+        if T.retryAt then
+            T.retryAt = nil
+            S.saveStatus()
+        end
+    end
     if S.cfg ~= R.cfgSeen then R.configure(S.cfg, now) end
     if not R.on then return end
     if now ~= R.lastSecond then

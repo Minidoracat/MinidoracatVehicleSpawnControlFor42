@@ -14,6 +14,13 @@ MinidoracatVehicleSpawnControl = MinidoracatVehicleSpawnControl or {}
 local M = MinidoracatVehicleSpawnControl
 
 M.MOD_ID = "MinidoracatVehicleSpawnControlFor42"
+M.PRIVATE_ROOT = "mod_storage/" .. string.lower(M.MOD_ID) .. "/"
+if getModStorage ~= nil then
+    M.STORAGE_ROOT = M.PRIVATE_ROOT
+else
+    -- compat-4222: 穩定後刪舊引擎根目錄分支，保留 mod_storage 與舊資料轉存。
+    M.STORAGE_ROOT = "Lua/"
+end
 M.LOG = "[MinidoracatVehicleSpawnControlFor42] "
 M.SCHEMA = 1
 M.VANILLA = "pz-vanilla" -- ScriptManager.java:652

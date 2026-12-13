@@ -160,11 +160,20 @@ Vanilla only spawns vehicles the first time an area generates: once players driv
 [*] [b]Singleplayer[/b]: no permission check.
 [/list]
 === ⚙️ Config file location & sync
-The files live in the Zomboid folder under [b]Lua/MinidoracatVehicleSpawnControl/[/b]:
+Hover over the folder in the Config file tab to see the full path. Use the dedicated server's folder, the co-op host's folder, or your own folder in singleplayer. Paths below start inside Zomboid (%USERPROFILE%/Zomboid on Windows), or the directory specified by -cachedir.
 [list]
-[*] [b]Dedicated server[/b]: Zomboid/Lua/MinidoracatVehicleSpawnControl/ on the server host (or under the -cachedir folder if the server is started with one)
-[*] [b]Co-op host and singleplayer[/b]: %USERPROFILE%/Zomboid/Lua/MinidoracatVehicleSpawnControl/ on the hosting player's PC
+[*] [b]42.22.2[/b]: Lua/MinidoracatVehicleSpawnControl/
+[*] [b]42.23 and later[/b]: mod_storage/minidoracatvehiclespawncontrolfor42/MinidoracatVehicleSpawnControl/
 [/list]
+[h3]Upgrading from 42.22[/h3]
+[olist]
+[*] Stop the game or server and any automated edits. Back up the world and both mod folders if present, including backup slots and all worlds' refill records.
+[*] With only legacy data present, the mod checks the files, copies them and verifies the copies. Originals remain intact. Refill records migrate per world. To move a dedicated server's files offline, copy only this mod's entire folder to a new destination, verify each file, then archive the old folder outside both locations.
+[*] If the folders disagree, a record is damaged or the copy was interrupted, stop and check the host log. Loading pauses if the affected data cannot be verified. Compare revisions, history, backup slots and refill records. Use one complete set; never merge or write both copies.
+[*] Edit only config.json in the new location and update any automation. Check that status.json is fresh, ok is true and the revision is correct. Restarting without changes should not add a revision.
+[*] To roll back, stop and back up newer changes. Confirm the revision to keep. Move this mod’s entire 42.23 folder outside both locations before restoring matching game, mod, world and 42.22 data backups. Otherwise the next upgrade may ignore edits made after rollback.
+[*] Without a complete backup, restart at revision 1 only if you accept losing history, restore slots and first-seen dates. Stop, archive both originals and put only a verified config.json in the empty active folder. Check and preserve each matching world’s respawn/ separately.
+[/olist]
 [h3]Files in the folder[/h3]
 [table]
 [tr][th]File[/th][th]What it is[/th][/tr]
