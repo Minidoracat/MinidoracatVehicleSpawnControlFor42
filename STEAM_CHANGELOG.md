@@ -3,11 +3,10 @@
 
 [b]English summary[/b]
 [list]
-[*] Requires Project Zomboid 42.23.0. Settings move to a new folder and old data is checked before it is carried over, so back up first.
+[*] Back up your settings before upgrading: this version requires Project Zomboid 42.23.0 and checks existing data before moving settings to a new folder.
 [*] Compare current and draft values side by side, undo individual edits and confirm before applying.
 [*] Failed saves keep your draft, but if recovery is uncertain, check your settings and backup before restarting.
 [*] Multiplayer warns you about newer settings before you overwrite them and keeps edits made while applying or restoring.
-[*] Apply or discard pending edits before restoring, and check History before retrying if the server does not reply.
 [*] Tiny weights no longer round to zero, and an empty special vehicle list no longer disrupts other spawns.
 [*] In traffic jams you can adjust the vehicle mix, but the game sets the density.
 [/list]
