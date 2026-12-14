@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "구역",
     "IGUI_MVSC_TilesValue": "%1타일",
     "IGUI_MVSC_Title": "차량 생성 제어",
+    "IGUI_MVSC_WhatsNew": "적용 전 개별 변경을 확인하고 취소하세요. 저장에 실패해도 초안은 남습니다.",
     "IGUI_MVSC_Undo": "되돌리기",
     "IGUI_MVSC_ValueDefault": "원래 값",
     "IGUI_MVSC_ValueRemoved": "제거됨",

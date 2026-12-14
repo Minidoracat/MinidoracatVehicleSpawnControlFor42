@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "Zones",
     "IGUI_MVSC_TilesValue": "%1 tiles",
     "IGUI_MVSC_Title": "Vehicle Spawn Control",
+    "IGUI_MVSC_WhatsNew": "Review and undo edits before applying. If saving fails, your draft stays.",
     "IGUI_MVSC_Undo": "Undo",
     "IGUI_MVSC_ValueDefault": "original",
     "IGUI_MVSC_ValueRemoved": "removed",

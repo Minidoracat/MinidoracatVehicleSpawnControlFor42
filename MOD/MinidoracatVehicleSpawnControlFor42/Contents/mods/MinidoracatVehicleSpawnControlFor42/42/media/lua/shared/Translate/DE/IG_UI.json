@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "Zonen",
     "IGUI_MVSC_TilesValue": "%1 Felder",
     "IGUI_MVSC_Title": "Fahrzeug-Spawn-Steuerung",
+    "IGUI_MVSC_WhatsNew": "Vorab prüfen und widerrufen. Bei Speicherfehlern bleibt der Entwurf.",
     "IGUI_MVSC_Undo": "Widerrufen",
     "IGUI_MVSC_ValueDefault": "ursprünglich",
     "IGUI_MVSC_ValueRemoved": "entfernt",

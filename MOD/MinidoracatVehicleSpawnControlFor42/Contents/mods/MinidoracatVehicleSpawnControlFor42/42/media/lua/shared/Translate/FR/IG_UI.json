@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "Zones",
     "IGUI_MVSC_TilesValue": "%1 cases",
     "IGUI_MVSC_Title": "Contrôle d'apparition des véhicules",
+    "IGUI_MVSC_WhatsNew": "Vérifiez et annulez vos choix. Si la sauvegarde échoue, le brouillon reste.",
     "IGUI_MVSC_Undo": "Annuler",
     "IGUI_MVSC_ValueDefault": "d'origine",
     "IGUI_MVSC_ValueRemoved": "retiré",

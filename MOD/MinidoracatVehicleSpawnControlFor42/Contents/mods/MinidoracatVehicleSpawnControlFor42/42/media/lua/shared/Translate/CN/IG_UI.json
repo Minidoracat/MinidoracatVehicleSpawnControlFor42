@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "区域",
     "IGUI_MVSC_TilesValue": "%1 格",
     "IGUI_MVSC_Title": "车辆生成控制",
+    "IGUI_MVSC_WhatsNew": "应用前可逐项检查、撤销。保存失败会保留草稿。",
     "IGUI_MVSC_Undo": "撤销",
     "IGUI_MVSC_ValueDefault": "原设置",
     "IGUI_MVSC_ValueRemoved": "移出",
