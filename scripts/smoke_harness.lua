@@ -681,7 +681,7 @@ do
 
         -- 先輪詢後換檔：命令層套用外部檔，請管理員確認新修訂。
         bootFresh(rateJson(35))
-        local function swapBetweenReads(external, loseAt)
+        local function swapBetweenReads(external, loseAt, tamperAt)
             local reply, refusal, reads = M.ServerNet.reply, nil, 0
             M.ServerNet.reply = function(p, cmd, a)
                 if cmd == "applyResult" then refusal = a end
@@ -704,6 +704,7 @@ do
                     reads = reads + 1
                     if reads == 1 and swapped then FS[S.CONFIG] = external end
                     if reads == loseAt then return nil end
+                    if reads == tamperAt then FS[S.HISTORY] = FS[S.HISTORY] .. "\n " end
                 end
                 return r
             end, function()
@@ -736,6 +737,10 @@ do
         refusal = swapBetweenReads(extNet, 2)
         check(refusal.reason == "save" and cfgWrites == 0 and FS[S.CONFIG] == extNet and S.state.revision == revLose,
             "預設檔建立失敗後遇到換檔且無法再次讀取：不得誤報新檔語法錯誤")
+        bootFresh(rateJson(35))
+        refusal = swapBetweenReads(extNet, nil, 2)
+        check(not refusal.ok and refusal.reason == nil and refusal.errors and string.find(refusal.errors[1], S.HISTORY, 1, true)
+            and cfgWrites == 0, "換檔後重讀才被副檔檢查擋下：回報這次的副檔錯誤")
         bootFresh(rateJson(35))
         local failed = withWriter(truncWriter(function(p) return p == S.CONFIG or p == S.STATUS end, ""), function()
             return M.ServerNet.handlers.apply(ME, {config = { schema = 1 }})
@@ -1371,18 +1376,72 @@ do
             if p == S.STATE and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = appeared end
             return realReader(p, c)
         end, reboot)
-        check(FS[S.CONFIG] == appeared, "讀整組期間才出現的設定：不被預設檔截斷")
+        check(FS[S.CONFIG] == appeared and not S.base, "讀整組期間才出現的設定：不被預設檔截斷")
         advance(61000)
         check(VehicleZoneDistribution.parkingstall.spawnRate == 61 and FS[S.CONFIG] == appeared, "下一次輪詢套用新出現的設定")
+        for _ = 2, 4 do panelApply(rateJson(60 + _)) end
+        local full, fullRev = M.copy(FS), S.state.revision
+        for p in pairs(FS) do FS[p] = nil end
+        FS[S.CONFIG] = full[S.CONFIG]
+        withReader(function(p, c)
+            if p == S.CONFIG then for k, v in pairs(full) do FS[k] = v end end
+            return realReader(p, c)
+        end, reboot)
+        check(not S.base and FS[S.STATE] == full[S.STATE] and FS[S.HISTORY] == full[S.HISTORY],
+            "讀設定時才部署的整套副檔：本輪不當首次安裝覆寫")
+        advance(61000)
+        check(S.base and S.state.revision == fullRev and #S.history == #readJson(S.HISTORY), "下輪沿用原修訂")
+        local lateOld = {}
+        local finishLate = privateStorage(lateOld)
+        FS[S.STATE] = string.gsub(fresh, '"revision":%s*%d+', '"revision": 0')
+        withReader(function(p, c)
+            if p == S.STATE and lateOld[S.CONFIG] == nil then lateOld[S.CONFIG] = rateJson(66) end
+            return realReader(p, c)
+        end, reboot)
+        check(not S.base and rawget(FS, S.CONFIG) == nil, "舊根晚到的設定：本輪不建預設")
+        advance(61000)
+        check(S.base and VehicleZoneDistribution.parkingstall.spawnRate == 66 and rawget(FS, DIR .. "storage.txt") == "1\n",
+            "下輪走接手流程搬入舊根設定")
+        finishLate()
         local histOk = FS[S.HISTORY]
-        for _, bad in ipairs({ { '"b":%s*61', '"b":false' }, { '"k":%s*"param"', '"k":"bogus"' }, { '"b":%s*61', '"b":"16"' },
-            { '"z":%s*"parkingstall"', '"z":7' } }) do
-            FS[S.HISTORY] = string.gsub(histOk, bad[1], bad[2], 1)
+        for _, bad in ipairs({ { '"b":%s*%d+', '"b":false' }, { '"k":%s*"param"', '"k":"bogus"' }, { '"b":%s*%d+', '"b":"16"' },
+            { '"z":%s*"parkingstall"', '"z":7' },
+            { '"p":%s*"spawnRate"', '"p":"enabled"', '"b":%s*%d+', '"b":false', '"a":%s*%d+,', '' } }) do
+            FS[S.HISTORY] = histOk
+            for i = 1, #bad, 2 do FS[S.HISTORY] = string.gsub(FS[S.HISTORY], bad[i], bad[i + 1], 1) end
             reboot()
             check(not S.base and FS[S.HISTORY] ~= histOk, "變更明細型別不符：整份歷史不收 " .. bad[2])
         end
         FS[S.HISTORY] = histOk
+        bootFresh(rateJson(1))
+        panelApply(rateJson(2))
+        panelApply(rateJson(3))
+        local h, revAlias = readJson(S.HISTORY), S.state.revision
+        FS[DIR .. "backups/config-" .. h[#h - 1].slot .. ".json"] = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
+        reboot()
+        local resAlias = S.base and M.ServerNet.handlers.restore(ME, { revision = h[#h - 1].revision })
+        check(S.base and S.state.revision == revAlias and resAlias and resAlias.ok == false
+            and VehicleZoneDistribution.parkingstall.spawnRate == 3, "舊槽用了現在成為別名的區域：照常開服，還原時才拒收")
         local finishZero = privateStorage({ [S.STATE] = '{"revision":0,"firstSeen":{}}' })
+        withWriter(function(p, c, a)
+            if p == DIR .. "storage.txt" then FS[S.CONFIG] = rateJson(67) end
+            return realWriter(p, c, a)
+        end, reboot)
+        check(not S.base and FS[S.CONFIG] == rateJson(67), "轉存寫檔期間才出現的設定：不建預設截斷")
+        advance(61000)
+        check(S.base and VehicleZoneDistribution.parkingstall.spawnRate == 67, "下輪套用新出現的設定")
+        for p in pairs(FS) do FS[p] = nil end
+        local encode = M.jsonEncode
+        M.jsonEncode = function(v, pretty)
+            if v == S.cfg and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = rateJson(68) end
+            return encode(v, pretty)
+        end
+        reboot()
+        M.jsonEncode = encode
+        check(not S.base and FS[S.CONFIG] == rateJson(68), "編預設檔時才出現的設定：開檔前再探，不截斷")
+        advance(61000)
+        check(S.base and VehicleZoneDistribution.parkingstall.spawnRate == 68, "下輪套用編預設檔時才出現的設定")
+        for p in pairs(FS) do FS[p] = nil end
         reboot()
         check(S.base and S.state.revision == 1 and rawget(FS, S.CONFIG) ~= nil and rawget(FS, DIR .. "storage.txt") == "1\n",
             "舊根只有首建失敗留下的 state：轉存後建預設設定")

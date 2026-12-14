@@ -110,11 +110,12 @@ local function applyConfig(player, text, source)
         return result
     end
     if reason == "conflict" then
-        local accepted = S.poll()
+        local accepted, pollErrors = S.poll()
         if accepted then
             return { ok = false, stale = true, cmd = source == "panel" and "apply" or "restore", revision = S.state.revision }
         end
         reason = accepted == false and "invalidFile" or "save"
+        errors = pollErrors or errors -- 重讀時被副檔檢查擋下，回報這次的副檔錯誤
     end
     local failure = { ok = false, revision = S.state.revision, reason = reason }
     if reason == "save" then

@@ -192,6 +192,13 @@ function S.readGroup(dir, paths)
             end
         end
     end
+    -- 探測時不存在、讀整組期間才部署的檔：本輪不建預設也不轉存，下輪整組重讀（兩根都要看）
+    for _, path in ipairs(paths) do
+        if not files[path] and (exists(path) ~= false or fileExists(root .. "Lua/" .. path) ~= false) then
+            print(M.LOG .. path .. " appeared while loading")
+            return nil
+        end
+    end
     return files, adopt and fromOld or nil
 end
 
@@ -693,7 +700,8 @@ local function loadHistory(text)
                     if type(change[key]) ~= "string" then return nil end
                 end
                 -- 面板依種類直接格式化舊值與新值（MVSC_UI.formatChangeValue）：型別不對就整份不收
-                local want = change.k == "policy" and "string" or change.p == "enabled" and "boolean" or "number"
+                local want = change.k == "policy" and "string"
+                    or (change.k == "vehicle" or change.k == "respawn") and change.p == "enabled" and "boolean" or "number"
                 for _, side in ipairs({ "a", "b" }) do
                     if change[side] == M.JSON_NULL then change[side] = nil end
                     if change[side] ~= nil and type(change[side]) ~= want then return nil end
@@ -737,13 +745,14 @@ local function applyBoot(text, previous)
     if text and interruptedDefault and (text == interruptedDefault.fragment
         or (interruptedDefault.expected and isOwnOrPrefix(text, interruptedDefault.expected))) then
         bootError = "failed to create default " .. S.CONFIG
-    elseif text == nil and (exists(S.CONFIG) ~= false or getModStorage():exists(S.CONFIG) ~= false) then
-        -- 缺檔是在讀其他檔之前判定的；讀整組期間才出現的設定交給下一次輪詢，不用預設檔截斷
-        bootError = S.CONFIG .. " appeared while loading; will apply it on the next poll"
-        print(M.LOG .. bootError)
     elseif text == nil then
-        interruptedDefault = nil
         local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
+        -- writer 開檔即截斷且沒有「不存在才建立」：開檔前一刻再探兩根，載入期間才出現的設定交給下一輪整組重讀
+        if exists(S.CONFIG) ~= false or fileExists(getMyDocumentFolder() .. "/Lua/" .. S.CONFIG) ~= false then
+            print(M.LOG .. S.CONFIG .. " appeared while loading; will retry on next poll")
+            return false
+        end
+        interruptedDefault = nil
         local ok, readBack, reason = writeVerified(S.CONFIG, defaultText)
         if ok then
             text = readBack
@@ -791,6 +800,7 @@ paths[#paths + 1] = S.HISTORY
 paths[#paths + 1] = S.STATE
 paths[#paths + 1] = S.CONFIG
 
+local NO_ENV = { zones = {}, aliasOf = {}, scripts = {} }
 local function loadFiles(scripts)
     local files, fromOld = S.readGroup(DIR, paths)
     if not files then return nil end
@@ -811,8 +821,11 @@ local function loadFiles(scripts)
     for _, e in ipairs(history) do
         if e.slot and state.revision - e.revision < S.BACKUP_SLOTS then
             local path = paths[e.slot]
-            local cfg = M.validate(M.jsonDecode(files[path]), ctx)
-            if not cfg then
+            local raw = M.jsonDecode(files[path])
+            local cfg = M.validate(raw, ctx)
+            -- 區域別名與車款隨 MOD 增減而變，不能讓舊槽因此擋下開服：現況不過才改驗格式與數值，合不合現況等還原時再驗（applyText）。
+            -- 先驗現況：NO_ENV 對每個車款、區域都產警告並插入排序，大設定會慢上百倍。
+            if not cfg and not M.validate(raw, NO_ENV) then
                 print(M.LOG .. "missing or damaged backup: " .. path)
                 return nil
             end
@@ -874,9 +887,10 @@ function S.init()
     S.lastText = nil
     S.base = bootBase
     local ok, err = pcall(applyBoot, text, previous)
-    if not ok then
+    if not ok or err == false then
         S.base = nil
         S.lastText = nil
+        if ok then return end
         error(err, 0)
     end
     S.nextPoll = getTimestampMs() + S.POLL_MS
@@ -904,8 +918,8 @@ function S.poll()
         end
     end
     if text == S.lastText then return end
-    local accepted, _, reason = S.applyText(text, "file", nil)
-    if reason == "save" then return nil end
+    local accepted, errors, reason = S.applyText(text, "file", nil)
+    if reason == "save" then return nil, errors end
     S.lastText = text
     return accepted
 end
