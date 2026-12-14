@@ -3,7 +3,7 @@
 
 [hr][/hr]
 
-Adjust how many vehicles spawn in each zone and which ones, from an in-game panel or a config file. Vanilla and modded vehicles are listed automatically. Parking spots nobody has visited for a long time can also get their vehicles back.
+Choose how many vehicles spawn in each zone and which models appear. Review changes in-game, edit a config file or refill long-unvisited parking spots.
 
 [h2]📦 Requirements[/h2]
 [list]
@@ -15,24 +15,22 @@ Adjust how many vehicles spawn in each zone and which ones, from an in-game pane
 
 [h2]🚀 Quick start[/h2]
 [olist]
-[*] Multiplayer: admins open the vanilla Admin Panel and click the last button, "Vehicle Spawn Control"
+[*] Multiplayer: with Sandbox Options permission, click "Vehicle Spawn Control" at the end of the Admin Panel
 [*] Singleplayer: right-click the ground and choose "Vehicle Spawn Control"
-[*] Adjust vehicles or zones, press "Review and apply" and confirm the changes. Only newly generated areas use the new settings. Existing vehicles stay as they are
-[*] Edit the config file without opening the game. The folder changes in 42.23. Back up before upgrading; see the guide below.
+[*] After editing vehicles or zones, click "Review and apply" to check the list, undo individual edits and confirm
+[*] You can also edit the config file, which the server checks once a minute while running and not paused. The folder changes in 42.23; back up before upgrading from an older version (see the guide below)
 [/olist]
 
 [h2]✨ Features[/h2]
 [list]
-[*] [b]Automatic vehicle list[/b]: vanilla and every modded vehicle, labeled with the mod that adds it
-[*] [b]Spawn amount[/b]: adjust parking slot spawn chances and the odds of burnt and special vehicles. The game sets the spawn chance in traffic jams
-[*] [b]Vehicle mix[/b]: scale a whole mod at once, or tune one vehicle's weight in each zone
-[*] [b]3D preview and paint swatches[/b]: click a paint swatch to switch the 3D preview to that paint job; a limit of the game's built-in engine keeps the preview color fixed, while spawned vehicles still get random colors
-[*] [b]Spawn near me[/b]: pick a model and paint, and a ready-to-drive one appears in an open spot next to you
-[*] [b]Batch edits[/b]: select several vehicles to change multipliers, disable them or add them to zones
-[*] [b]Config file sync[/b]: save the file and it applies; a mistake keeps the old settings and points to the error
-[*] [b]History and restore[/b]: see who changed what and roll back to an earlier revision
-[*] [b]Parking lot refill (off by default)[/b]: parking lots, driveways and other vehicle spots nobody has visited for a long time get back the vanilla average number of vehicles, without deleting any
-[*] [b]Vanilla permissions[/b]: in multiplayer, only roles with the Sandbox Options permission can make changes
+[*] [b]Vehicle list[/b]: see vanilla and modded vehicles, their sources and their weights by zone
+[*] [b]Spawn chance[/b]: adjust parking slot odds and the share of burnt and special vehicles
+[*] [b]Vehicle mix[/b]: compare how your weights change each model's share within a zone
+[*] [b]Batch edits[/b]: scale an entire pack or select several models to disable or add to zones
+[*] [b]3D preview[/b]: click swatches to switch paint jobs
+[*] [b]Spawn near me[/b]: with vehicle spawn permission, place the selected vehicle in an open spot nearby
+[*] [b]Saving and restoring[/b]: keep your draft if saving fails and restore backed-up revisions from History
+[*] [b]Refill[/b]: replenish long-unvisited lots and driveways without removing vehicles
 [/list]
 📖 [b]Config file fields, feature details, known limitations and FAQ:[/b] [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817839906]Vehicle Spawn Control Mod Guide: Panel & Config File[/url]
 

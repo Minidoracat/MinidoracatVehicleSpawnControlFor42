@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "Zonas",
     "IGUI_MVSC_TilesValue": "%1 casillas",
     "IGUI_MVSC_Title": "Control de aparición de vehículos",
+    "IGUI_MVSC_WhatsNew": "Revisa y deshaz cambios. Si falla el guardado, conservas el borrador.",
     "IGUI_MVSC_Undo": "Deshacer",
     "IGUI_MVSC_ValueDefault": "original",
     "IGUI_MVSC_ValueRemoved": "quitado",

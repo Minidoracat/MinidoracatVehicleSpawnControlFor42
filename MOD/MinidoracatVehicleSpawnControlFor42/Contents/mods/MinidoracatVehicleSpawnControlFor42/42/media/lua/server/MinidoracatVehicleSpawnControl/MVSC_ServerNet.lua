@@ -119,7 +119,8 @@ local function applyConfig(player, text, source)
     local failure = { ok = false, revision = S.state.revision, reason = reason }
     if reason == "save" then
         failure.status = M.copy(S.status)
-        if S.status.storageError then failure.reason, failure.errors = nil, S.status.errors end
+        -- 只有這次被副檔檢查擋下時才回副檔錯誤（同一張表）；先前留下的 storageError 不代表這次失敗的原因
+        if S.status.storageError and errors == S.status.errors then failure.reason, failure.errors = nil, errors end
     end
     if not reason then failure.errors = errors end
     return failure

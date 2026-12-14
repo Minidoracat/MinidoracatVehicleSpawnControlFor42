@@ -24,27 +24,21 @@ S.POLL_MS = 60000
 
 -- ---------------------------------------------------------------- 檔案
 local function exists(path)
-    if getModStorage ~= nil then return fileExists(getMyDocumentFolder() .. "/" .. M.STORAGE_ROOT .. path) end
-    -- compat-4222: 穩定後刪 cacheFileExists，保留現根實體查詢。
-    return cacheFileExists(path)
+    return fileExists(getMyDocumentFolder() .. "/" .. M.STORAGE_ROOT .. path)
 end
 
 local function openReader(path)
-    if getModStorage ~= nil then return getModStorage():reader(path) end
-    -- compat-4222: 穩定後刪 getFileReader，保留 ModStorage.reader。
-    return getFileReader(path, false)
+    return getModStorage():reader(path)
 end
 
 local function openWriter(path)
-    if getModStorage ~= nil then return getModStorage():writer(path) end
-    -- compat-4222: 穩定後刪 getFileWriter，保留 ModStorage.writer。
-    return getFileWriter(path, true, false)
+    return getModStorage():writer(path)
 end
 
 -- Kahlua：正常 EOF 回一個 nil，Java 讀取中斷卻可能回零個值而不拋 Lua 錯誤。
+-- 回布林不用 error()：被 pcall 接住的錯誤仍會進引擎錯誤清單（家族 pitfalls.md）。呼叫時 readLine() 必須是最後一個引數。
 local function checkedLine(...)
-    if select("#", ...) ~= 1 then error("readLine failed") end
-    return (...)
+    return select("#", ...) == 1, (...)
 end
 
 local function readFile(path)
@@ -55,16 +49,17 @@ local function readFile(path)
     end
     if not r then return nil end
     local lines = {}
-    local okR, errR = pcall(function()
+    local okR, done = pcall(function()
         while true do
-            local line = checkedLine(r:readLine())
-            if line == nil then break end
+            local got, line = checkedLine(r:readLine())
+            if not got then return false end
+            if line == nil then return true end
             lines[#lines + 1] = line
         end
     end)
     local okC, errC = pcall(r.close, r)
-    if not okR then
-        print(M.LOG .. "cannot read " .. path .. ": " .. tostring(errR))
+    if not okR or not done then
+        print(M.LOG .. "cannot read " .. path .. ": " .. (okR and "readLine failed" or tostring(done)))
         return nil
     end
     if not okC then
@@ -75,9 +70,9 @@ local function readFile(path)
 end
 
 function S.readText(path)
-    if getModStorage ~= nil and exists(path) ~= true then return nil end
+    if exists(path) ~= true then return nil end
     local text = readFile(path)
-    if getModStorage ~= nil and exists(path) ~= true then return nil end
+    if exists(path) ~= true then return nil end
     return text
 end
 
@@ -134,7 +129,11 @@ function S.verifyFooter(path, offset, footer)
     local ok, r = pcall(openReader, path)
     if not ok or not r then return false end
     local read, matches = pcall(function()
-        return r:skip(offset) == offset and checkedLine(r:readLine()) == footer and checkedLine(r:readLine()) == nil
+        if r:skip(offset) ~= offset then return false end
+        local got, line = checkedLine(r:readLine())
+        if not got or line ~= footer then return false end
+        got, line = checkedLine(r:readLine())
+        return got and line == nil
     end)
     local closed = pcall(r.close, r)
     return read and matches and closed and exists(path) == true
@@ -150,64 +149,57 @@ local function writeJson(path, value)
     return ok
 end
 
--- 設定與各世界足跡各自成組。先讀完整組，不拼接兩個根，也不從無法判讀的檔案建預設。
+-- 設定與各世界足跡各自成組，不從無法判讀的檔案建預設。
+-- 沒有收據時逐路徑新根優先、舊根補缺：0.5.2 在 42.23 照樣把部分檔寫進新根，同名的舊根檔再也讀不到
+-- （ModStorage.java:217-232），只能接手疊層再由呼叫端整組驗證。第二個回傳值是要從舊根補的路徑。
 function S.readGroup(dir, paths)
-    local files, hasCurrent, legacy, both = {}, false, false, false
+    local files, fromOld, shadowed, hasCurrent, legacy = {}, {}, {}, false, false
     local root = getMyDocumentFolder() .. "/"
-    local storage
-    if getModStorage ~= nil then
-        storage = getModStorage()
-        if not storage then return nil end
-    end
+    local storage = getModStorage()
+    if not storage then return nil end
     for _, path in ipairs(paths) do
-        local current, old = exists(path), false
-        if storage then
-            old = fileExists(root .. "Lua/" .. path)
-            -- 世界目錄若為保留名，ModStorage 會拒絕查檔。不另換名字，避免寫出第二份。
-            local ok, found = pcall(storage.exists, storage, path)
-            if not ok or found ~= (current or old) then
-                print(M.LOG .. "cannot locate " .. path .. ": " .. tostring(found))
-                return nil
-            end
-        -- compat-4222: 穩定後刪舊引擎回退防線。兩份同名時新版無法看見舊版後來的修改。
-        elseif fileExists(root .. M.PRIVATE_ROOT .. path) ~= false then
-            print(M.LOG .. "archive the 42.23 folder offline before rolling back: " .. M.PRIVATE_ROOT .. dir)
+        local current, old = exists(path), fileExists(root .. "Lua/" .. path)
+        -- 世界目錄若為保留名，ModStorage 會拒絕查檔。不另換名字，避免寫出第二份。
+        local ok, found = pcall(storage.exists, storage, path)
+        if not ok or found ~= (current or old) then
+            print(M.LOG .. "cannot locate " .. path .. ": " .. tostring(found))
             return nil
         end
         if type(current) ~= "boolean" or type(old) ~= "boolean" then return nil end
         if current then hasCurrent = true end
-        if old and current then both = true end
-        if old and not current then legacy = true end
+        if old and current then shadowed[#shadowed + 1] = path end
+        if old and not current then legacy, fromOld[path] = true, true end
         if current or old then files[path] = true end
     end
-    if storage then
-        -- 收據只認本次新根。整套資料退回 42.22 後，舊根也可能留有上一次的收據。
-        local receipt = dir .. "storage.txt"
-        local marked = exists(receipt)
-        if type(marked) ~= "boolean" or (legacy and hasCurrent) or (both and not marked)
-            or (marked and (not hasCurrent or S.readText(receipt) ~= "1")) then
-            print(M.LOG .. "incomplete migration: check both Lua/ and " .. M.STORAGE_ROOT .. dir)
-            return nil
-        end
+    -- 收據只認本次新根。整套資料退回 42.22 後，舊根也可能留有上一次的收據。
+    local receipt = dir .. "storage.txt"
+    local marked = exists(receipt)
+    if type(marked) ~= "boolean" or (marked and (legacy or not hasCurrent or S.readText(receipt) ~= "1")) then
+        print(M.LOG .. "incomplete migration: check both Lua/ and " .. M.STORAGE_ROOT .. dir)
+        return nil
     end
-    -- 先判斷整組來源，混根時不必把兩份全地圖足跡讀進主執行緒。
+    local adopt = not marked and (legacy or #shadowed > 0)
+    if adopt and #shadowed > 0 then
+        print(M.LOG .. "both Lua/ and " .. M.STORAGE_ROOT .. " have " .. table.concat(shadowed, ", ")
+            .. "; using the " .. M.STORAGE_ROOT .. " copies")
+    end
     for _, path in ipairs(paths) do
         if files[path] then
             files[path] = readFile(path)
-            if not files[path] or exists(path) ~= hasCurrent then
+            if not files[path] or exists(path) ~= not fromOld[path] then
                 print(M.LOG .. "cannot verify " .. path)
                 return nil
             end
         end
     end
-    return files, legacy
+    return files, adopt and fromOld or nil
 end
 
--- 只在確認純舊且已驗證格式後呼叫。失敗留下兩邊現場供核對，絕不刪檔或改舊根。
-function S.copyLegacy(dir, paths, files)
+-- 只在整組驗證後呼叫，只補新根缺的檔。失敗留下兩邊現場供核對，絕不刪檔或改舊根；重開會從缺的檔續傳。
+function S.copyLegacy(dir, paths, files, fromOld)
     for _, path in ipairs(paths) do
         local text = files[path]
-        if text then
+        if text and fromOld[path] then
             if readFile(path) ~= text or exists(path) ~= false or not writeVerified(path, text .. "\n") then
                 print(M.LOG .. "migration stopped at " .. path .. "; check both folders before restarting")
                 return false
@@ -427,7 +419,7 @@ local function writeStatus(ok, source, errors, warnings)
     for full in pairs(S.info.isNew) do newList[#newList + 1] = full end
     local warns = {}
     for _, w in ipairs(warnings or {}) do warns[#warns + 1] = w end
-    if getModStorage ~= nil and fileExists(getMyDocumentFolder() .. "/Lua/" .. S.CONFIG) then
+    if fileExists(getMyDocumentFolder() .. "/Lua/" .. S.CONFIG) then
         warns[#warns + 1] = "Legacy config still present. Edit " .. M.STORAGE_ROOT .. S.CONFIG .. " only."
     end
     S.status = { ok = ok, source = source, revision = S.state.revision, checkedAt = getTimestampMs(),
@@ -602,7 +594,8 @@ function S.applyText(text, source, opts)
     local prevDisk, prevLastText, expected, writtenReadBack, wroteConfig
     if opts.write then
         prevDisk = S.readText(S.CONFIG)
-        if prevDisk == nil and (exists(S.CONFIG) ~= false or (getModStorage ~= nil and S.lastText ~= nil)) then
+        -- 已知有檔卻讀不到時不重建：新檔被刪後 ModStorage 的 reader 會回退到 Lua/ 舊檔（Lua/ModStorage.java:217-233）。
+        if prevDisk == nil and (exists(S.CONFIG) ~= false or S.lastText ~= nil) then
             print(M.LOG .. "refused to overwrite unreadable " .. S.CONFIG)
             return false, { "cannot read " .. S.CONFIG }, "save"
         end
@@ -678,6 +671,9 @@ function S.applyText(text, source, opts)
     return true, {}, nil
 end
 
+-- 種類 → 面板顯示必備的字串欄位（M.changes）
+local CHANGE_KINDS = { policy = {}, respawn = { "p" }, source = { "s" }, vehicle = { "s", "p" }, param = { "z", "p" },
+    weight = { "z", "s" }, skin = { "z", "s" } }
 local function loadHistory(text)
     if not text then return {} end
     local list = M.jsonDecode(text)
@@ -692,7 +688,16 @@ local function loadHistory(text)
         if e.changes ~= nil then
             if not record(e.changes) or #e.changes > S.HISTORY_CHANGES then return nil end
             for i, change in pairs(e.changes) do
-                if type(i) ~= "number" or not record(change) or type(change.k) ~= "string" then return nil end
+                if type(i) ~= "number" or not record(change) or not CHANGE_KINDS[change.k] then return nil end
+                for _, key in ipairs(CHANGE_KINDS[change.k]) do
+                    if type(change[key]) ~= "string" then return nil end
+                end
+                -- 面板依種類直接格式化舊值與新值（MVSC_UI.formatChangeValue）：型別不對就整份不收
+                local want = change.k == "policy" and "string" or change.p == "enabled" and "boolean" or "number"
+                for _, side in ipairs({ "a", "b" }) do
+                    if change[side] == M.JSON_NULL then change[side] = nil end
+                    if change[side] ~= nil and type(change[side]) ~= want then return nil end
+                end
             end
         end
         prev = e.revision
@@ -732,6 +737,10 @@ local function applyBoot(text, previous)
     if text and interruptedDefault and (text == interruptedDefault.fragment
         or (interruptedDefault.expected and isOwnOrPrefix(text, interruptedDefault.expected))) then
         bootError = "failed to create default " .. S.CONFIG
+    elseif text == nil and (exists(S.CONFIG) ~= false or getModStorage():exists(S.CONFIG) ~= false) then
+        -- 缺檔是在讀其他檔之前判定的；讀整組期間才出現的設定交給下一次輪詢，不用預設檔截斷
+        bootError = S.CONFIG .. " appeared while loading; will apply it on the next poll"
+        print(M.LOG .. bootError)
     elseif text == nil then
         interruptedDefault = nil
         local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
@@ -783,7 +792,7 @@ paths[#paths + 1] = S.STATE
 paths[#paths + 1] = S.CONFIG
 
 local function loadFiles(scripts)
-    local files, legacy = S.readGroup(DIR, paths)
+    local files, fromOld = S.readGroup(DIR, paths)
     if not files then return nil end
     local state, history = loadState(files[S.STATE]), loadHistory(files[S.HISTORY])
     if not state or not history then return nil end
@@ -810,20 +819,23 @@ local function loadFiles(scripts)
             if e.revision == state.revision then previous = cfg end
         end
     end
-    if legacy then
-        if not M.validate(M.jsonDecode(files[S.CONFIG]), ctx) then
-            print(M.LOG .. "check legacy " .. S.CONFIG .. " before migrating")
+    if fromOld then
+        -- 不論在哪一根都要驗：上次轉存中斷留在新根的殘檔，不能被收據蓋章。兩根都沒有設定（首建失敗只留 state）由開服建預設。
+        if files[S.CONFIG] and not M.validate(M.jsonDecode(files[S.CONFIG]), ctx) then
+            print(M.LOG .. "check " .. (fromOld[S.CONFIG] and "Lua/" or M.STORAGE_ROOT) .. S.CONFIG .. " before migrating")
             return nil
         end
-        -- 狀態會重新產生，但不能讓新根殘留的成功狀態替舊根解除待復原警告。
-        local hasStatus = fileExists(getMyDocumentFolder() .. "/Lua/" .. S.STATUS)
-        local status = hasStatus and M.jsonDecode(readFile(S.STATUS))
-        if exists(S.STATUS) ~= false or type(hasStatus) ~= "boolean" or getModStorage():exists(S.STATUS) ~= hasStatus
-            or (hasStatus and (not record(status) or type(status.ok) ~= "boolean" or status.recoveryPending)) then
-            print(M.LOG .. "unresolved config recovery; verify the original before migrating")
-            return nil
+        -- 要搬舊根設定時不能有待復原警告。0.5.2 每次開服都寫新根狀態，同名的舊根狀態已讀不到，只能看疊層這份。
+        if fromOld[S.CONFIG] then
+            local cur, old = exists(S.STATUS), fileExists(getMyDocumentFolder() .. "/Lua/" .. S.STATUS)
+            local status = (cur or old) and M.jsonDecode(readFile(S.STATUS))
+            if type(cur) ~= "boolean" or type(old) ~= "boolean" or getModStorage():exists(S.STATUS) ~= (cur or old)
+                or ((cur or old) and (not record(status) or type(status.ok) ~= "boolean" or status.recoveryPending)) then
+                print(M.LOG .. "unresolved config recovery; verify the original before migrating")
+                return nil
+            end
         end
-        if not S.copyLegacy(DIR, paths, files) then return nil end
+        if not S.copyLegacy(DIR, paths, files, fromOld) then return nil end
     end
     metadata[S.STATE], metadata[S.HISTORY] = files[S.STATE], files[S.HISTORY]
     return state, history, files[S.CONFIG], previous

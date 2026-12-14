@@ -9,6 +9,14 @@ M.UI = U
 if not (MinidoracatUI and MinidoracatUI.v1) then pcall(require, "MinidoracatUI/V1") end
 local FW = MinidoracatUI and MinidoracatUI.v1
 local fwOk = FW ~= nil and FW.API_MAJOR == 1 and FW.API_REVISION >= 1 and FW.Theme ~= nil
+if fwOk and FW.API_REVISION >= 24 and FW.CAPABILITIES and FW.CAPABILITIES.whatsNew and FW.WhatsNew then
+    FW.WhatsNew.register({
+        modId = "MinidoracatVehicleSpawnControlFor42",
+        since = "0.6.0",
+        name = "IGUI_MVSC_Title",
+        text = "IGUI_MVSC_WhatsNew",
+    })
+end
 U.theme = fwOk and FW.Theme.create({ variant = "dark" }) or nil
 U.COL = U.theme and U.theme.colors or {
     surface = { r = 0, g = 0, b = 0, a = 0.8 }, well = { r = 0, g = 0, b = 0, a = 0.5 },

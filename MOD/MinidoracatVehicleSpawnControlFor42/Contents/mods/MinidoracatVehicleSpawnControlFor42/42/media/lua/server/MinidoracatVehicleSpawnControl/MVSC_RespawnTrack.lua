@@ -205,7 +205,7 @@ function T.init()
     local world = tostring(getWorld():getWorld() or "world")
     local dir = "MinidoracatVehicleSpawnControl/respawn/" .. string.gsub(world, "[^%w%-_]", "_") .. "/"
     local paths = { dir .. "tracker-a.txt", dir .. "tracker-b.txt" }
-    local files, legacy = S.readGroup(dir, paths)
+    local files, fromOld = S.readGroup(dir, paths)
     if not files then return end
     local best, file
     for _, path in ipairs(paths) do
@@ -216,7 +216,7 @@ function T.init()
         print(M.LOG .. "respawn: no complete tracker in " .. dir .. "; tracking suspended")
         return
     end
-    if legacy and not S.copyLegacy(dir, paths, files) then return end
+    if fromOld and not S.copyLegacy(dir, paths, files, fromOld) then return end
     T.dir = dir
     local md = ModData.getOrCreate(T.MODDATA)
     if type(md.worldId) ~= "string" then md.worldId = string.format("%.0f-%d", getTimestampMs(), ZombRand(1000000)) end

@@ -262,6 +262,7 @@
     "IGUI_MVSC_TabZones": "エリア",
     "IGUI_MVSC_TilesValue": "%1 マス",
     "IGUI_MVSC_Title": "車両スポーン管理",
+    "IGUI_MVSC_WhatsNew": "適用前に変更を1件ずつ確認し、取り消せます。保存に失敗しても変更案は残ります。",
     "IGUI_MVSC_Undo": "取り消し",
     "IGUI_MVSC_ValueDefault": "元の設定",
     "IGUI_MVSC_ValueRemoved": "除外",

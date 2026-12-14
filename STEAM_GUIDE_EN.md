@@ -24,7 +24,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [/olist]
 {{img:05-pending-changes-en.jpg}}
 [list]
-[*] [b]Rather not open the game?[/b] Edit config.json and save it; it applies within about a minute (location under "Config file location & sync").
+[*] [b]Edit the file directly[/b]: save config.json (see "Config file location & sync"). The game checks it once a minute while running. If the server pauses when empty, checks resume when someone joins.
 [/list]
 === 🧰 Automatic vehicle list
 [list]
@@ -43,7 +43,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Per-slot spawn chance[/b]: set on the Zones tab; it decides how many of the zone's parking slots get a vehicle.
 [*] [b]Traffic jams[/b]: the game sets the spawn chance at each spot. The slider is disabled for all four traffic jam directions. Editing spawnRate in the config file won't change traffic density either. Vehicle weights still work.
 [*] [b]Other odds and condition[/b]: you can also change the odds of normal, burnt and special vehicles and the vehicle condition; the key and part damage odds are under "More settings".
-[*] [b]Sandbox "Vehicle Spawn Rate"[/b]: still applies on top of the per-slot chance; the panel shows the current sandbox value.
+[*] [b]Sandbox "Vehicle Spawn Rate"[/b]: affects ordinary parking spots, not traffic jam density. The panel shows the current sandbox value.
 [/list]
 [h3]Vehicle mix[/h3]
 [list]
@@ -51,13 +51,15 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Per-vehicle multiplier and disable[/b]: pick a vehicle to set its all-zones multiplier, or disable it everywhere.
 [*] [b]Zone weights[/b]: on the Zones tab, change each vehicle's weight in a zone, or use "Add vehicle..." to search for any vehicle and add it to a zone that never had it; weight 0 removes it from that zone.
 [*] [b]Disabling a whole zone[/b]: removing or disabling every vehicle stops spawns by default. If you set custom odds for special or burnt vehicles, the game can still pick those instead. Set both to 0% to stop those spawns too.
+[*] [b]No special cars available[/b]: when all special zones are empty, the chance of a special car is locked at 0%. Your previous setting takes effect again as soon as a special zone has a vehicle to pick.
 [*] [b]Spawn paint[/b]: choose which paint job a vehicle uses when it spawns in a zone, or keep it random.
 [/list]
 [h3]How weights work[/h3]
 [list]
 [*] [b]Effective weight[/b] = zone weight × vehicle multiplier × source multiplier.
-[*] [b]Relative within a zone[/b]: lowering one source raises everyone else's share, but the zone's total number of vehicles stays the same (the per-slot spawn chance sets the total).
-[*] [b]Current -> new[/b]: the share column shows the share now in effect on the server and the share after your edits (for example "17.8% -> 9.4%"); unchanged rows show one value. Hover to see the vanilla share.
+[*] [b]Relative odds[/b]: a zone weight of 20 with two multipliers of 0.5 gives an effective weight of 5. If the only other eligible model has a weight of 15, the first model gets 5 ÷ (5 + 15) = 25% of the picks. This is not a 25% chance of a vehicle occupying each spot.
+[*] [b]Small weights[/b]: saving no longer rounds tiny positive weights to six decimal places. Set a weight to 0 to remove that model from the zone.
+[*] [b]Current and draft[/b]: compare the active share with your proposed share (for example "17.8% -> 9.4%"). The Vehicles tab can show both values even when they match. Hover for the vanilla share.
 [/list]
 === 🧰 3D preview & paint swatches
 {{img:01-vehicle-preview-en.jpg}}
@@ -131,7 +133,6 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]If the server cannot confirm recovery[/b]: the panel warns you immediately. The server also tries to record a warning in status.json. The file config.json may be incomplete or contain changes the server rejected. Before restarting, compare it with the last settings you successfully applied. Restore that version from backups if needed.
 [*] [b]Concurrent file edits[/b]: before applying or restoring, the server checks for changes saved outside the game. If the revision changed, review the differences before overwriting or select the revision to restore again.
 [*] [b]No reply in multiplayer[/b]: reload and check the change history before retrying. If the panel says the settings are too large to send, ask the host to edit config.json on the server.
-[*] [b]No special cars available[/b]: when all special zones are empty, the chance of a special car is locked at 0%. Your previous setting takes effect again as soon as a special zone has a vehicle to pick.
 [*] [b]Offline edits[/b]: edits made to the config file while the server was offline are listed at the next startup.
 [/list]
 === 🧰 Parking lot refill (off by default)
@@ -168,8 +169,8 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]Upgrading from 42.22[/h3]
 [olist]
 [*] Stop the game or server and any automated edits. Back up the world and both mod folders if present, including backup slots and all worlds' refill records.
-[*] With only legacy data present, the mod checks the files, copies them and verifies the copies. Originals remain intact. Refill records migrate per world. To move a dedicated server's files offline, copy only this mod's entire folder to a new destination, verify each file, then archive the old folder outside both locations.
-[*] If the folders disagree, a record is damaged or the copy was interrupted, stop and check the host log. Loading pauses if the affected data cannot be verified. Compare revisions, history, backup slots and refill records. Use one complete set; never merge or write both copies.
+[*] Files already in the new folder are used first; only missing ones are checked, copied from the old folder and verified (an older version of this mod run on 42.23 leaves some files there). Originals remain intact. Refill records migrate per world. To move a dedicated server's files offline, copy only this mod's entire folder to a new destination, verify each file, then archive the old folder outside both locations.
+[*] If a record is damaged or the copy was interrupted, loading pauses for the affected data; stop and check the host log. Compare revisions, history, backup slots and refill records. Use one complete set; never merge or write both copies. If you changed settings with an older version on 42.23, then rolled back to 42.22 and changed them again, move this mod's entire folder out of the new location before upgrading so the old data is migrated as a whole; otherwise the rollback edits stay hidden.
 [*] Edit only config.json in the new location and update any automation. Check that status.json is fresh, ok is true and the revision is correct. Restarting without changes should not add a revision.
 [*] To roll back, stop and back up newer changes. Confirm the revision to keep. Move this mod’s entire 42.23 folder outside both locations before restoring matching game, mod, world and 42.22 data backups. Otherwise the next upgrade may ignore edits made after rollback.
 [*] Without a complete backup, restart at revision 1 only if you accept losing history, restore slots and first-seen dates. Stop, archive both originals and put only a verified config.json in the empty active folder. Check and preserve each matching world’s respawn/ separately.
@@ -183,12 +184,14 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [tr][td]history.json, backups/[/td][td]The change history and backups of the last 10 applied configs[/td][/tr]
 [tr][td]respawn/<world name>/[/td][td]The refill record of where players have been (only which blocks were visited and when); do not edit it[/td][/tr]
 [tr][td]state.json[/td][td]Internal state; do not edit it[/td][/tr]
+[tr][td]storage.txt[/td][td]Marks a finished migration, one in the main folder and one in each world's refill folder. Once present, nothing more is taken from the old location. Keep it with the data and never create it yourself[/td][/tr]
 [/table]
 [h3]Config file sync[/h3]
 [list]
 [*] [b]How often[/b]: config.json is checked once a minute and only re-read when its content changed; a valid file is applied and status.json is updated.
 [*] [b]PauseEmpty[/b]: if this server option is on (the default), nothing is checked while no player is online; it waits until someone joins.
-[*] [b]Mistakes[/b]: a mistake rejects the whole file and keeps the settings that were already in effect; status.json and the panel's Config file tab show the line or field and how to fix it.
+[*] [b]Invalid files[/b]: while running, the server rejects the entire edit and keeps the active settings. If the file is invalid at startup, it is left untouched. The game uses the original distribution from vanilla and installed mods, not your last backup. Check status.json or the Config file tab.
+[*] [b]Avoid simultaneous saves[/b]: the panel checks the file before applying or restoring but does not lock external editors. Wait for the other person to finish before saving.
 [*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), the review marks your view as out of date and the "Current" column switches to the server's new values; only "Overwrite and apply" replaces their changes, and discarding reloads their settings.
 [/list]
 === ⚙️ config.json fields
@@ -267,7 +270,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]I raised a weight but the total number of cars did not go up?[/h3]
 [list]
 [*] Weights are relative within a zone.
-[*] For more cars, raise the per-slot spawn chance or the sandbox Vehicle Spawn Rate.
+[*] For more cars in ordinary parking spots, raise the per-slot spawn chance or the sandbox Vehicle Spawn Rate. The game sets traffic jam density.
 [/list]
 [h3]How do I switch paint jobs in the 3D preview, and why is the color always the same?[/h3]
 [list]
@@ -287,7 +290,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [/list]
 [h3]My config edit did not apply?[/h3]
 [list]
-[*] Check status.json or the panel's Config file tab for errors. If the file is invalid, the previous settings stay in effect and the panel will not overwrite the file. Fix config.json before applying or restoring settings.
+[*] Check status.json or the Config file tab for errors. The panel will not overwrite invalid external edits. Correct config.json and wait for a successful check before applying or restoring settings.
 [*] If no player is online and PauseEmpty is on, it applies once someone joins.
 [/list]
 [h3]I just installed a vehicle mod and do not want it to appear yet?[/h3]
