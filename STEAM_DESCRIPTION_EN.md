@@ -15,7 +15,8 @@ Make a whole vehicle mod more common, rarer or gone in one step, or pick a few m
 Parking lots, houses and police stations are set separately: how likely a slot is to get a vehicle, which models appear and their shares. The config file can also set the paint job.
 
 [h3]Empty parking lots can refill[/h3]
-Once cars are driven away, spots nobody has visited for a long time slowly get new ones. Off by default; it only adds vehicles and never touches existing ones.
+[img]https://images.steamusercontent.com/ugc/12278859246388708288/303FA4C71AD859CC8B3E4BA24BB96A1B160EA447/[/img]
+A lot that's been emptied and then left alone for a long time gets new vehicles. Off by default; it only adds vehicles and never touches existing ones. The spawn chance per slot is raised in this clip; how many you get depends on your settings.
 
 [h2]🚀 Getting started[/h2]
 [olist]

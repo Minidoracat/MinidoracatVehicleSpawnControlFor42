@@ -132,8 +132,10 @@ Some mods give vehicles wheel parts without a model (the first release of Immers
 [*] [b]Offline edits[/b]: edits made to the config file while the server was offline are listed at the next startup.
 [/list]
 === 🧰 Parking lot refill (off by default)
+{{img:restock.gif}}
+[i]The same lot after every car was driven away, and after nobody came near for a long time and it refilled. The spawn chance per parking spot is raised here; you normally won't get this many.[/i]
+Vanilla only spawns vehicles the first time an area generates; after that, an emptied spot stays empty. With refill on, parking lots, driveways and other vehicle spots that players have visited but nobody has been near for a long time slowly get back the vanilla average number of vehicles.
 {{img:07-parking-refill-en.jpg}}
-Vanilla only spawns vehicles the first time an area generates: once players drive cars away, wreck them or strip them, that spot stays empty. With refill on, parking lots, driveways and other vehicle spots that players have visited but nobody has been near for a long time slowly get back the vanilla average number of vehicles.
 [list]
 [*] [b]Turning it on[/b]: on panel page 3 "Refill", turn on the switch and confirm with "Review and apply" at the bottom, or add respawn to config.json (see "config.json fields"). No server restart needed.
 [*] [b]How long nobody must be there[/b]: 168 hours (7 days) by default, in real time, whatever the day length is; time with the server or game closed, or paused while empty, also counts. Nothing happens the moment the time is up: a lot is checked the next time someone comes near and the area loads again, and only once per visit.
