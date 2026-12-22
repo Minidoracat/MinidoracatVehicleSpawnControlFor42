@@ -1,55 +1,48 @@
-[h1]🚗 Minidoracat 車両スポーン管理 Vehicle Spawn Control[/h1]
-[h3]By Minidoracat[/h3]
+[b]どこに何台、どんな車が出るかを自分で決められます。[/b]
+ゲーム内のパネルで調整でき、誰も行かなくなった駐車場には少しずつ車を補充できます。
 
-[hr][/hr]
+[img]https://images.steamusercontent.com/ugc/13215971541143669389/7290048C7889E3FCB497732E779E26318F9C6802/[/img]
+[i]区画ごとの出現率を上げ、出る車種をこのバンだけにすると、こんな駐車場になります。[/i] ▶ [url=https://youtu.be/6e5tK7SC-94]紹介動画を見る[/url]
 
-ゲーム内パネルや設定ファイルで、エリアごとに車両の数と車種の割合を調整できます。適用前に変更を確認でき、長く誰も訪れていない駐車場には車両を補充できます。
+必須：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]｜シングル・マルチ両対応（マルチはサーバーで有効にします）｜途中からの追加も削除もできます
 
-[h2]📦 必要なもの[/h2]
-[list]
-[*] 必須：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url]（Required Items に表示されます。ないと読み込まれません）
-[*] シングル・マルチ両対応です。マルチではサーバー側で本 MOD を有効にしてください
-[*] [b]途中追加・削除：[/b]どちらも可能。出現設定はその後に初めて読み込まれる地域にだけ反映されます。補充はオンにしてから記録を始めます
-[*] [b]対応言語：[/b]繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻訳の問題はお知らせください）
-[/list]
+[h2]✨ 3つのポイント[/h2]
+[h3]増やすのも減らすのもまとめて[/h3]
+[img]https://images.steamusercontent.com/ugc/18114575440505329231/B258A353952722AD2F5174F3ED198E741EF2580F/[/img]
+車両 MOD を丸ごと増やす・減らす・無効にする、または数車種だけ選んで一緒に変えられます。適用前に変更が一覧で表示され、間違えても変更履歴から元に戻せます。
 
-[h2]🚀 クイックスタート[/h2]
+[h3]エリアごとに別々の設定[/h3]
+駐車場、住宅、警察署などを個別に調整できます。駐車枠に車が出る確率、出る車種とその割合を決められます。設定ファイルなら塗装も指定できます。
+
+[h3]空になった駐車場に車を補充[/h3]
+車が乗っていかれたあと、長く誰も来ていない駐車枠に少しずつ新しい車が入ります。初期状態はオフです。車を足すだけで、いまある車には手を加えません。
+
+[h2]🚀 はじめ方[/h2]
 [olist]
-[*] マルチ：サンドボックス設定の権限を持つ人が、管理者パネルの最後にある「車両スポーン管理」を押します
-[*] シングル：地面を右クリックして「車両スポーン管理」を選びます
-[*] 車両やエリアを調整し、「確認して適用」で一覧を開き、不要な変更を取り消してから適用します
-[*] 設定ファイルを直接編集した場合は、サーバーが一時停止中でなければ毎分確認します。42.23 では保存先が変わります。旧バージョンから更新する前にバックアップを取り、下記のガイドをご確認ください
+[*] [b]パネルを開く（マルチ）：[/b]「サンドボックス設定」の権限を持つ人がバニラの管理者パネルを開き、最後の「車両スポーン管理」を押します
+[*] [b]パネルを開く（シングル）：[/b]地面を右クリックして「車両スポーン管理」を選びます
+[*] [b]調整する：[/b]「車両」タブで車種や MOD 全体を、「エリア」タブで場所ごとの設定を変えます
+[*] [b]適用する：[/b]下の「N 件を確認して適用」を押し、一覧を確かめてから「N 件の変更を適用」を押します
 [/olist]
 
-[h2]✨ 主な機能[/h2]
-[list]
-[*] [b]車両一覧[/b]：バニラと MOD の車両、追加元、エリア別の重みを自動で表示します
-[*] [b]出現確率[/b]：通常の駐車枠の出現確率や、焼損車と特殊車の割合を調整できます
-[*] [b]車種の割合[/b]：エリア内の車種の割合が重みでどう変わるかを比較できます
-[*] [b]一括調整[/b]：MOD 全体の倍率を変えたり、複数の車種をまとめて無効にしたり、エリアに追加したりできます
-[*] [b]3D プレビュー[/b]：色見本で塗装を切り替えられます
-[*] [b]近くにスポーン[/b]：車両を出す権限があれば、選んだ車を近くの空き地に配置できます
-[*] [b]保存と復元[/b]：保存に失敗しても変更案は残り、バックアップのある版は履歴から復元できます
-[*] [b]車両補充[/b]：既存の車を削除せず、長く誰も訪れていない駐車場や住宅の駐車枠に車を補充します
-[/list]
-📖 [b]設定ファイルの項目、各機能の詳細、既知の制限、よくある質問：[/b][url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817839906]Vehicle Spawn Control Mod Guide: Panel & Config File[/url]（英語）
+[h2]❓ よくある質問[/h2]
+[b]MOD リストの一番上に置く必要はありますか？[/b]ありません。サーバー起動時に、バニラと全 MOD の車を自動で読み込みます。起動後にほかの MOD が出現設定を変えた場合は、次の適用時に上書きされることがあります。
+[b]設定を変えたのに、道の車が変わらないのはなぜ？[/b]設定はこれから生成される場所にだけ反映されます。まだ行っていない場所で確認してください。
+[b]車はいつ補充されますか？[/b]初期状態はオフです。「補充」をオンにすると、誰かが訪れた駐車枠に現実時間で7日間（変更可）誰も近づかなかった場合、次にその一帯が読み込まれたときに補充を判定します。
+[b]重みを上げたのに車が増えないのはなぜ？[/b]重みは車種ごとの割合だけを決めます。台数を増やすには「区画ごとの出現率」を上げてください。
+[b]MOD を外しても設定は反映されますか？[/b]反映されません。設定ファイルとすでに出ている車は残りますが、その後の車はバニラとほかの MOD の設定で出ます。
+[b]3D プレビューの車の色がいつも同じなのはなぜ？[/b]ゲーム本体のエンジンの制限です。実際に出る車の色はいつもどおりランダムです。
 
-[h2]🔗 Minidoracat の MOD 一覧[/h2]
-すべての MOD を[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全シリーズ コレクション[/url]にまとめています。必要なものを選んでサブスクライブしてください。
-作者のサーバー：[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]Minidoracat B42 PVE サーバー MOD コレクション[/url]（台湾ホスト・PVE 専用）。
+[h2]➕ ほかにもあります[/h2]
+3D プレビューは回転でき、色見本を押すと塗装が変わります；「近くにスポーン」で選んだ車をそばの空き地に出せます（マルチではバニラの車両生成権限も必要）；新しく入れた車両 MOD の車を、許可するまで出さないようにできます；設定ファイルを直接編集することもでき、サーバーの再起動は要りません。
+📖 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3817839906]詳しい説明：パネルの使い方、補充のルール、設定ファイルの項目、42.22 からの更新[/url]（英語）
 
-[h2]💬 フィードバック[/h2]
-[list]
-[*] [url=https://github.com/Minidoracat/MinidoracatVehicleSpawnControlFor42/issues]GitHub Issues[/url]
-[*] [url=https://discord.gg/Gur2V67]Discord[/url]
-[/list]
+[h2]📦 任意MODと対応言語[/h2]
+対応言語：繁體中文、简体中文、English、日本語、한국어、Русский、Español、Português、Türkçe、Français、Polski、Deutsch（翻訳の問題はお知らせください）
 
-[h2]☕ 作者を応援[/h2]
-役に立ったら、このページに 👍 と GitHub に ⭐ をお願いします。より多くのプレイヤーに届きやすくなります。
-この MOD は今後もずっと無料です。気に入ったらコーヒーを一杯おごってください。支援はサーバーと MOD 開発に使います。ソースは GitHub で公開しています。
-[url=https://ko-fi.com/minidoracat][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_kofi.png[/img][/url] [url=https://github.com/Minidoracat/MinidoracatVehicleSpawnControlFor42][img]https://raw.githubusercontent.com/Minidoracat/workshop-resources/refs/heads/main/badges/badge_github.png[/img][/url]
-
-[b]#Minidoracat[/b]
+🔗 [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3809297109]Minidoracat 全シリーズ[/url]｜[url=https://steamcommunity.com/sharedfiles/filedetails/?id=3855020552]作者のサーバーのMODコレクション[/url]（台湾ホスト・PVE 専用）
+💬 [url=https://github.com/Minidoracat/MinidoracatVehicleSpawnControlFor42/issues]不具合の報告（GitHub）[/url]｜[url=https://discord.gg/Gur2V67]Discord[/url]
+☕ 役に立ったら、このページで 👍 をお願いします。MODはずっと無料です。[url=https://ko-fi.com/minidoracat]コーヒーをおごる[/url]こともできます。
 
 Workshop ID: 3812410742
 Mod ID: MinidoracatVehicleSpawnControlFor42

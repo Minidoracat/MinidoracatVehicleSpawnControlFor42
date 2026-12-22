@@ -9,6 +9,8 @@ The mod on Steam Workshop:
 https://steamcommunity.com/sharedfiles/filedetails/?id=3812410742
 
 Vehicle Spawn Control lets server admins (or singleplayer players) decide how many vehicles spawn in each zone and which ones, whenever the world generates new vehicles. You can use the in-game panel or edit the config file directly.
+{{img:spiffo-lot.gif}}
+[i]Raise the spawn chance per slot and leave only this van on the list, and you get a parking lot like this[/i]
 [list]
 [*] [b]Required[/b]: also subscribe to [url=https://steamcommunity.com/sharedfiles/filedetails/?id=3789836701]Minidoracat UI Library[/url].
 [*] [b]Multiplayer[/b]: the server must enable this mod.
@@ -20,9 +22,8 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] Singleplayer: right-click the ground and choose "Vehicle Spawn Control".
 [/list]
 [*] [b]Make changes[/b]: on the Vehicles or Zones tab.
-[*] [b]Apply[/b]: press "Review and apply (N)" at the bottom. The review lists each change with its current and new value, lets you undo single items, and applies when you press "Apply N changes". Areas generated from then on follow the new settings; vehicles already in the world stay as they are.
+[*] [b]Apply[/b]: press "Review and apply (N)" at the bottom, check the list (you can undo single items) and press "Apply N changes". Areas generated from then on follow the new settings; vehicles already in the world stay as they are.
 [/olist]
-{{img:05-pending-changes-en.jpg}}
 [list]
 [*] [b]Edit the file directly[/b]: save config.json (see "Config file location & sync"). The game checks it once a minute while running. If the server pauses when empty, checks resume when someone joins.
 [/list]
@@ -33,14 +34,15 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Overridden vanilla vehicles[/b]: still count as vanilla and list the mod that overrides them.
 [*] [b]Variant groups[/b]: variants with the same name (burnt or wrecked versions of one model, for example) are grouped so you can adjust them together.
 [*] [b]New[/b]: vehicles that first appear after this mod was installed are marked "New", and you can keep them from spawning until you approve them (see newVehicles under "config.json fields").
-[*] [b]Broken spawn entries[/b]: when a vehicle mod's spawn list names a vehicle that does not exist (a typo, or a mod that is not installed), the server drops the entry at startup and notes it in the server log. Whenever the game picked such an entry, the rest of that parking lot stayed empty.
-[*] [b]Zones with capital letters[/b]: the game only looks zones up in lowercase, so vanilla luxuryDealership and middleClass (and some mod zones) never spawned anything. The server adds a lowercase name at startup so the game finds them. The vanilla map does not use these two zones; only custom maps that do will start spawning vehicles there.
+[*] [b]Broken spawn entries[/b]: when a vehicle mod's spawn list names a vehicle that does not exist (a typo, or a mod that is not installed), the server drops the entry at startup and notes it in the server log, so it can't leave the rest of a parking lot empty.
+[*] [b]Zones with capital letters[/b]: the server adds a lowercase name at startup so the game finds them, for example vanilla luxuryDealership and middleClass. The vanilla map does not use these two zones; only custom maps that do will start spawning vehicles there.
 [/list]
 === 🧰 Spawn amount & vehicle mix
-{{img:04-zone-composition-en.jpg}}
+{{img:zone-mix-en.gif}}
+[i]Pick a zone, set its spawn chance, click a source to select its vehicles, and compare current and draft shares[/i]
 [h3]Spawn amount[/h3]
 [list]
-[*] [b]Per-slot spawn chance[/b]: set on the Zones tab; it decides how many of the zone's parking slots get a vehicle.
+[*] [b]Spawn chance per slot[/b]: set on the Zones tab; it decides how many of the zone's parking slots get a vehicle. Vehicles can still appear at 0; to stop them all, see "Disabling a whole zone" below.
 [*] [b]Traffic jams[/b]: the game sets the spawn chance at each spot. The slider is disabled for all four traffic jam directions. Editing spawnRate in the config file won't change traffic density either. Vehicle weights still work.
 [*] [b]Other odds and condition[/b]: you can also change the odds of normal, burnt and special vehicles and the vehicle condition; the key and part damage odds are under "More settings".
 [*] [b]Sandbox "Vehicle Spawn Rate"[/b]: affects ordinary parking spots, not traffic jam density. The panel shows the current sandbox value.
@@ -50,34 +52,30 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Pack multiplier[/b]: on the Vehicles tab, pick a source (vanilla or a mod) to make all of its vehicles more or less common in every zone at once; 0 disables the whole pack.
 [*] [b]Per-vehicle multiplier and disable[/b]: pick a vehicle to set its all-zones multiplier, or disable it everywhere.
 [*] [b]Zone weights[/b]: on the Zones tab, change each vehicle's weight in a zone, or use "Add vehicle..." to search for any vehicle and add it to a zone that never had it; weight 0 removes it from that zone.
-[*] [b]Disabling a whole zone[/b]: removing or disabling every vehicle stops spawns by default. If you set custom odds for special or burnt vehicles, the game can still pick those instead. Set both to 0% to stop those spawns too.
+[*] [b]Disabling a whole zone[/b]: removing or disabling every vehicle stops spawns by default. If you set custom odds for special or burnt vehicles, the game can still pick those instead. Set both to 0% to stop those spawns too. Setting only "Spawn chance per slot" to 0 isn't enough: the way vanilla checks it, an ordinary slot still has about a 1% chance of a vehicle.
 [*] [b]No special cars available[/b]: when all special zones are empty, the chance of a special car is locked at 0%. Your previous setting takes effect again as soon as a special zone has a vehicle to pick.
-[*] [b]Spawn paint[/b]: choose which paint job a vehicle uses when it spawns in a zone, or keep it random.
+[*] [b]Spawn paint[/b]: which paint job a vehicle uses when it spawns in a zone is set with skins in config.json (see "config.json fields"); the panel can't change it.
 [/list]
 [h3]How weights work[/h3]
 [list]
 [*] [b]Effective weight[/b] = zone weight × vehicle multiplier × source multiplier.
 [*] [b]Relative odds[/b]: a zone weight of 20 with two multipliers of 0.5 gives an effective weight of 5. If the only other eligible model has a weight of 15, the first model gets 5 ÷ (5 + 15) = 25% of the picks. This is not a 25% chance of a vehicle occupying each spot.
-[*] [b]Small weights[/b]: saving no longer rounds tiny positive weights to six decimal places. Set a weight to 0 to remove that model from the zone.
 [*] [b]Current and draft[/b]: compare the active share with your proposed share (for example "17.8% -> 9.4%"). The Vehicles tab can show both values even when they match. Hover for the vanilla share.
 [/list]
 === 🧰 3D preview & paint swatches
-{{img:01-vehicle-preview-en.jpg}}
+{{img:vehicle-3d-preview.gif}}
+[i]Preview vanilla and modded vehicles, switch paint jobs and turn them around[/i]
 [h3]Controls[/h3]
-[list]
-[*] [b]Mouse[/b]: left-drag to rotate, right-drag to pan, scroll to zoom, double-click to reset.
-[*] [b]Buttons[/b]: front, side and top.
-[/list]
+Left-drag to rotate, right-drag to pan, scroll to zoom, double-click to reset; there are also front, side and top buttons.
 [h3]Paint swatches[/h3]
 {{img:02-paint-swatches-en.jpg}}
 [list]
-[*] [b]Switch paint jobs[/b]: vehicles with several paint jobs list a texture swatch for each one under the preview; click a swatch to switch the 3D preview to that paint job, for vanilla and modded vehicles alike.
-[*] [b]Border[/b]: the selected paint has an accent border, and hovering only highlights the border.
-[*] [b]Fixed color[/b]: this is a limit of the game's built-in engine, not of a preview made by this mod: the game's built-in 3D preview uses a fixed color. Spawned vehicles are not affected and still get random colors.
+[*] [b]Switch paint jobs[/b]: for vehicles with several paint jobs, click a swatch under the preview; this works for vanilla and modded vehicles alike. It only applies to the preview and "Spawn near me", not to the paint jobs zones spawn.
+[*] [b]Fixed color[/b]: a limit of the game's built-in engine: the 3D preview uses a fixed color. Spawned vehicles are not affected and still get random colors.
 [/list]
 [h3]Extra and optional parts[/h3]
 [list]
-[*] [b]Extra part models[/b]: the game's built-in 3D preview only draws the first model of each vehicle part. For modded vehicles with extra part models (the school, military and prison bus roofs of the '87 Ford B700, the light bar of the KI5 '85 Chevrolet Step-Van SWAT, for example), the panel has the game's built-in preview draw them too, in the right place and paint.
+[*] [b]Extra part models[/b]: extra part models of modded vehicles (the school, military and prison bus roofs of the '87 Ford B700, the light bar of the KI5 '85 Chevrolet Step-Van SWAT, for example) are drawn too.
 [*] [b]Optional parts[/b]: the preview shows every optional part (armor, roof racks, spare tires and so on); spawned vehicles are equipped by the vehicle mod's own rules.
 [/list]
 [h3]64 per game session[/h3]
@@ -89,11 +87,7 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Reset[/b]: return to the main menu or reconnect.
 [/list]
 [h3]Vehicles without a 3D preview[/h3]
-[list]
-[*] [b]Cause[/b]: some mods give vehicles wheel parts without a model (the first release of Immersive Snow 0.5.2, for example; its author fixed it in Patch 1), and the game's built-in 3D preview errors out on them.
-[*] [b]What the panel does[/b]: detects this, skips the 3D preview for that vehicle and says so underneath.
-[*] [b]Everything else works[/b]: the rest of the panel keeps working and spawned vehicles are not affected.
-[/list]
+Some mods give vehicles wheel parts without a model (the first release of Immersive Snow 0.5.2, for example; its author fixed it in Patch 1). Those vehicles show no 3D preview, with a note underneath; the rest of the panel and spawned vehicles are not affected.
 === 🧰 Spawn near me
 [list]
 [*] [b]Where[/b]: with exactly one vehicle selected on the Vehicles tab, "Spawn near me" sits to the right of the 3D preview.
@@ -105,7 +99,8 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]Log[/b]: every spawn is written to the server log (who, which vehicle, the result); it does not appear on the History tab and does not change the config file.
 [/list]
 === 🧰 Batch edits
-{{img:03-batch-edit-en.jpg}}
+{{img:batch-edit-en.gif}}
+[i]Search for police cars, select them all and change the multiplier together; check the list before applying, and find it in the history afterwards[/i]
 [h3]Vehicle list[/h3]
 [list]
 [*] [b]Multi-select[/b]: Ctrl adds, Shift selects a range, the checkbox selects all.
@@ -126,7 +121,8 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 === 🧰 History & restore
 {{img:06-change-history-en.jpg}}
 [list]
-[*] [b]Every apply is recorded[/b]: the revision, time, source (panel, config file, startup or restore), who made it and what changed.
+[*] [b]What's recorded[/b]: the latest 50 revisions, each with its time, source (panel, config file, startup or restore), the number of changes and details of the first 40.
+[*] [b]Who made it[/b]: applying or restoring from the panel records the player's name; editing the file directly doesn't.
 [*] [b]Restarts[/b]: a restart with unchanged settings does not add an entry.
 [*] [b]Restore[/b]: you can restore a revision if it's among the last 10 and has a backup. Apply or discard pending changes first. Edits made after you send an apply or restore request stay in the pending list.
 [*] [b]If saving fails[/b]: your draft stays open and the previous settings remain in effect. Check server write permissions and free space before retrying. If the first attempt to create the default file was interrupted, you can save from the panel before restarting.
@@ -140,8 +136,8 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 Vanilla only spawns vehicles the first time an area generates: once players drive cars away, wreck them or strip them, that spot stays empty. With refill on, parking lots, driveways and other vehicle spots that players have visited but nobody has been near for a long time slowly get back the vanilla average number of vehicles.
 [list]
 [*] [b]Turning it on[/b]: on panel page 3 "Refill", turn on the switch and confirm with "Review and apply" at the bottom, or add respawn to config.json (see "config.json fields"). No server restart needed.
-[*] [b]How long nobody must be there[/b]: 168 hours (7 days) by default, in real time, whatever the day length is; time with the server shut down or paused while empty also counts. A lot is refilled only if it had been empty that long before players came near this time, and only once per visit.
-[*] [b]How many vehicles[/b]: each block (64×64 tiles) is filled up to the vanilla average, counting the cars already there, so not every spot gets a car. For example, at the default sandbox Vehicle Spawn Rate a regular parking spot has a car about 17% of the time, so 10 spots get 1 or 2 cars. "Refill up to this share" can be set from 10% to 100% of the vanilla average.
+[*] [b]How long nobody must be there[/b]: 168 hours (7 days) by default, in real time, whatever the day length is; time with the server or game closed, or paused while empty, also counts. Nothing happens the moment the time is up: a lot is checked the next time someone comes near and the area loads again, and only once per visit.
+[*] [b]How many vehicles[/b]: each block (64×64 tiles) is filled up to the "vanilla average", counting the cars already there, so not every spot gets a car. The vanilla average isn't a fixed number: it uses the vanilla formula with the zone's current spawn chance per slot and the sandbox Vehicle Spawn Rate. For example, at the default sandbox Vehicle Spawn Rate a regular parking spot has a car about 17% of the time, so 10 spots get 1 or 2 cars. "Refill up to this share" can be set from 10% to 100% of the vanilla average.
 [*] [b]Which spots[/b]: every place where the game parks vehicles in stalls, such as parking lots, house driveways, police and fire stations, farms, junkyards and company lots, each drawing from that zone's spawn list. Traffic jams and crash scenes on roads are not stall spawns and are never refilled.
 [*] [b]Only places someone has visited[/b]: spots nobody ever saw still have their original cars, so they are skipped. "Visited" means the game's own record for that area, or a player coming near after refill was turned on.
 [*] [b]Where it never refills[/b]: anywhere players can see (within about 88 tiles of any player in multiplayer, 40 in singleplayer), around safehouses (10 tiles by default, plus half the car's length), where players have built something, and spots blocked by a vehicle, item, corpse, wall, tree or water.
@@ -156,8 +152,7 @@ Vanilla only spawns vehicles the first time an area generates: once players driv
 [list]
 [*] [b]Multiplayer[/b]: uses the vanilla role permission "Sandbox Options" (moderators and admins have it by default, GMs do not).
 [*] [b]Other roles[/b]: admins can grant it to any role in the role settings.
-[*] [b]Server check[/b]: the server checks it again on every write command.
-[*] [b]Spawn near me[/b]: also needs the vanilla ManipulateVehicle permission (the one /addvehicle uses; moderators and admins have it by default); the server checks it again on every spawn.
+[*] [b]Spawn near me[/b]: also needs the vanilla ManipulateVehicle permission (the one /addvehicle uses; moderators and admins have it by default).
 [*] [b]Singleplayer[/b]: no permission check.
 [/list]
 === ⚙️ Config file location & sync
@@ -212,7 +207,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
       "spawnRate": 16,
       "chanceToSpawnBurnt": 0,
       "weights": { "Base.CarNormal": 20, "Base.VanAmbulance": 3 },
-      "skins": { "Base.CarNormal": 2 }
+      "skins": { "Base.CarNormal": 0 }
     }
   },
   "respawn": { "enabled": true, "unseenHours": 168, "density": 100, "safehouseMargin": 10 }
@@ -225,7 +220,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [tr][td]vehicles[/td][td]Full vehicle name (Module.Script) to "enabled" (true/false) and "multiplier" (0 or more)[/td][/tr]
 [tr][td]zones[/td][td]Zone name to zone settings, weights and skins[/td][/tr]
 [tr][td]weights[/td][td]0 or more; 0 removes the vehicle from that zone, and you can add vehicles the zone never had[/td][/tr]
-[tr][td]skins[/td][td]Paint job number, -1 for random[/td][/tr]
+[tr][td]skins[/td][td]Paint job number, starting at 0: 0 is the first one, -1 is random. The vehicle's skins count is in catalog.json; use a number below it[/td][/tr]
 [tr][td]respawn[/td][td]Parking lot refill: enabled (default false), unseenHours real hours nobody was near before refilling (default 168, 1–8760), density refill up to this % of the vanilla average (default 100, 10–100), safehouseMargin no refill within this many tiles of a safehouse (default 10, whole numbers 0–50); missing fields use the defaults[/td][/tr]
 [/table]
 [h3]Zone settings[/h3]
@@ -237,6 +232,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]Notes[/h3]
 [list]
 [*] [b]Zone names[/b]: must match catalog.json exactly, including upper and lower case. Zones with capital letters also get a lowercase alias at startup (for example luxurydealership); write the original name.
+[*] [b]spawnRate at 0[/b]: ordinary slots still have about a 1% chance of a vehicle; to stop a whole zone, see "Disabling a whole zone" under "Spawn amount & vehicle mix".
 [*] [b]business aliases[/b]: business2 to business12 are aliases of business, so write business.
 [*] [b]Removed vehicles or zones[/b]: only produce a warning and do not block the rest of the file.
 [*] [b]Nothing lingers[/b]: every apply is recalculated from the original distribution captured at startup, so old settings never linger.
@@ -245,15 +241,10 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [list]
 [*] [b]New areas only[/b]: only areas generated for the first time from now on are affected; areas that already generated keep their vehicles.
 [*] [b]Random events[/b]: some random events spawn a fixed vehicle type (certain crash scenes, for example) without using the zone distribution, so this mod cannot change them.
-[*] [b]3D preview color[/b]: because of a limit in the game's built-in engine, the 3D preview color is fixed (spawned vehicles are not affected).
-[*] [b]3D preview count[/b]: each game session can preview up to 64 "vehicle + paint" combinations, after which new paint jobs show as a flat texture until you return to the main menu or reconnect.
-[*] [b]Optional parts[/b]: the 3D preview shows every optional part (spawned vehicles are equipped by the vehicle mod's own rules).
-[*] [b]Wheel parts without a model[/b]: when another mod gives a vehicle such parts, that vehicle has no 3D preview (spawned vehicles are not affected).
+[*] [b]3D preview[/b]: fixed color, up to 64 combinations per game session, and every optional part shown; see "3D preview & paint swatches". Spawned vehicles are not affected.
 [*] [b]Shared config[/b]: the config file lives in the user folder, so every singleplayer save and self-hosted server using that folder shares one config.
-[*] [b]PauseEmpty[/b]: with this server option on, the whole server pauses while no player is online, so config file edits only apply once someone joins; this is how the game itself works.
 [*] [b]Refill keys[/b]: refilled vehicles come with a key at the game's default 70%, regardless of the zone's key chance.
 [*] [b]Refill parking zones[/b]: parking zones drawn as polylines are not refilled; refilled cars sit slightly off-center and at a small angle compared with vanilla spawns.
-[*] [b]Refill in singleplayer[/b]: the threshold is real time, so time with the game closed also counts.
 [/list]
 === ❓ FAQ
 [h3]I changed the settings but the cars on the road are the same?[/h3]
@@ -270,19 +261,17 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]I raised a weight but the total number of cars did not go up?[/h3]
 [list]
 [*] Weights are relative within a zone.
-[*] For more cars in ordinary parking spots, raise the per-slot spawn chance or the sandbox Vehicle Spawn Rate. The game sets traffic jam density.
+[*] For more cars in ordinary parking spots, raise "Spawn chance per slot" or the sandbox Vehicle Spawn Rate. The game sets traffic jam density.
 [/list]
 [h3]How do I switch paint jobs in the 3D preview, and why is the color always the same?[/h3]
 [list]
-[*] [b]Switch paint jobs[/b]: click a swatch under the preview.
-[*] [b]Fixed color[/b]: a limit of the game's built-in engine; the game's built-in 3D preview uses a fixed color, and spawned vehicles still get random colors.
-[*] [b]64 limit[/b]: the game's built-in engine offers no way to delete vehicle types or change a preview's paint job directly, so the panel loads vehicles into the 64 preview-only vehicle types this mod ships; that is why each game session can preview up to 64 "vehicle + paint" combinations. After that, new paint jobs show as a flat texture until you return to the main menu or reconnect.
+[*] Click a swatch under the preview to switch paint jobs; each game session can preview up to 64 combinations, see "3D preview & paint swatches".
+[*] The fixed color is a limit of the game's built-in engine; spawned vehicles still get random colors.
 [/list]
 [h3]What are MVSCPreview.PreviewBurnt01 to 64 under the "burnt" filter of the admin vehicle spawn list?[/h3]
 [list]
-[*] [b]What they are[/b]: this mod's preview-only vehicle types. Each player's game uses them only in its own memory; they are never saved or sent over the network, and they are not in any spawn zone, catalog.json or the config file.
-[*] [b]They never stay in the world[/b]: if you spawn one from the list, the server immediately swaps it for another wheel-less vehicle type (usually a burnt wreck). If a server removes a vehicle mod, the game replaces that mod's leftover vehicles with a random vehicle type (wheel-less types only replace burnt wrecks); if a preview type is picked, it is also swapped for a regular vehicle type the moment the vehicle is added to the world.
-[*] [b]Fallback[/b]: each preview type is still defined as a vanilla burnt sedan shell, only as a fallback.
+[*] [b]What they are[/b]: this mod's preview-only vehicle types. They are never saved and are not in any spawn zone.
+[*] [b]They never stay in the world[/b]: if you spawn one from the list, the server immediately swaps it for another wheel-less vehicle type (usually a burnt wreck). If the game picks one to replace a leftover vehicle after a vehicle mod is removed, it is swapped for a regular vehicle type right away too.
 [/list]
 [h3]How do I make one mod's vehicles rarer?[/h3]
 [list]
@@ -291,7 +280,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]My config edit did not apply?[/h3]
 [list]
 [*] Check status.json or the Config file tab for errors. The panel will not overwrite invalid external edits. Correct config.json and wait for a successful check before applying or restoring settings.
-[*] If no player is online and PauseEmpty is on, it applies once someone joins.
+[*] With PauseEmpty on, the file is only checked once someone joins (see "Config file location & sync").
 [/list]
 [h3]I just installed a vehicle mod and do not want it to appear yet?[/h3]
 [list]
@@ -300,14 +289,14 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]Does it work with other mods that change the vehicle distribution?[/h3]
 [list]
 [*] Changes made before startup are picked up normally.
-[*] Changes another mod makes after startup are overwritten the next time this mod applies its settings.
-[*] Some vehicle packs define special zones without putting any vehicle in them (for example PZK VLC's highway maintenance, power and phone company zones). Ordinary parking lots no longer pick these empty zones, which used to leave the rest of the lot empty.
+[*] Changes another mod makes after startup may be overwritten the next time this mod applies its settings.
+[*] Some vehicle packs define special zones without putting any vehicle in them (for example PZK VLC's highway maintenance, power and phone company zones). Ordinary parking lots do not pick these empty zones, so the rest of the lot is not left empty.
 [/list]
 [h3]What happens if I remove this mod?[/h3]
 [list]
 [*] The distribution goes back to vanilla and each mod's own settings.
 [*] Vehicles that already spawned stay in the world.
-[*] The config folder stays on disk without affecting saves.
+[*] The config folder stays on disk but is no longer used, and it doesn't affect saves.
 [/list]
 === 💬 Feedback
 [list]
