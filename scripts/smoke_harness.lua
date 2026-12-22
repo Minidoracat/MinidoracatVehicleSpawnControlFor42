@@ -1433,22 +1433,68 @@ do
                 return realWriter(p, c, a)
             end
         end
+        for _, path in ipairs({ S.STATE, S.HISTORY, DIR .. "backups/config-4.json" }) do
+            put(lost)
+            withWriter(noWrite(path, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
+            check(S.status.ok and rebuilt() and rebuilt().restore == 52 and hasWarn("failed to write"), "建好預設後有一個檔寫不進去：照常運作並警告 " .. path)
+            reboot()
+            check(S.status.ok and rebuilt() and rebuilt().restore == 52, "重開後仍指向第 52 版 " .. path)
+            withWriter(noWrite(S.STATE), function() M.ServerNet.handlers.restore(ME, { revision = 52 }) end)
+            local after = S.state.revision
+            reboot()
+            check(S.state.revision == after and VehicleZoneDistribution.parkingstall.spawnRate == 42 and not rebuilt() and rebuiltWarnings() == 0,
+                "還原時 state 寫不進去：重開後警告不復活 " .. path)
+        end
         put(lost)
-        withWriter(noWrite(S.STATE, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
-        check(S.status.ok and hasWarn("failed to write " .. S.STATE), "建好預設後 state 寫不進去：照常運作並警告")
         reboot()
-        check(S.state.revision == 53 and #S.history == 50 and rebuilt() and rebuilt().restore == 52, "重開後仍指向第 52 版，不多一筆紀錄")
-        withWriter(noWrite(S.STATE), function() M.ServerNet.handlers.restore(ME, { revision = 52 }) end)
+        withWriter(noWrite(S.STATE), function() M.ServerNet.handlers.restore(ME, { revision = 51 }) end)
+        FS[S.CONFIG] = nil
         reboot()
-        check(S.state.revision == 54 and VehicleZoneDistribution.parkingstall.spawnRate == 42 and not rebuilt() and rebuiltWarnings() == 0,
-            "還原時 state 寫不進去：重開後警告不復活")
-        for _, odd in ipairs({ 53, 60 }) do
+        check(S.state.revision == 55 and rebuilt() and rebuilt().restore == 54, "還原後 state 沒寫成又刪一次：指向剛還原的那一版")
+        for _, odd in ipairs({ "53", "60", "-1", '"x"' }) do
             put(lost)
             reboot()
-            FS[S.STATE] = string.gsub(FS[S.STATE], '"rebuilt":%s*%d+', '"rebuilt": ' .. odd)
+            FS[S.HISTORY] = string.gsub(FS[S.HISTORY], '"rebuilt":%s*%d+', '"rebuilt": ' .. odd)
             reboot()
-            check(S.base and S.state.revision == 53 and not (rebuilt() and rebuilt().restore), "state 記的版本不比目前舊：不指向按不了還原的版本 " .. odd)
+            check(S.base and S.state.revision == 53 and not (rebuilt() and rebuilt().restore), "紀錄記的版本不合理：照常開服，不指向按不了還原的版本 " .. odd)
         end
+        local PENDING = DIR .. "rebuilding.txt"
+        put(lost)
+        withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
+        check(rawget(FS, PENDING) == "52\n" and S.status.ok, "重建完成但記號清不掉：照常運作")
+        FS[S.CONFIG] = ""
+        reboot()
+        check(FS[S.CONFIG] == "" and not S.status.ok, "清不掉的記號已失效：之後的空檔不覆蓋")
+        put(lost)
+        local denied
+        withReader(function(p, c)
+            if p == PENDING and not denied then denied = true; return nil end
+            return realReader(p, c)
+        end, reboot)
+        check(denied and not S.status.ok and rawget(FS, S.CONFIG) == nil, "記號寫了讀不回：不建檔")
+        FS[S.CONFIG] = ""
+        reboot()
+        check(FS[S.CONFIG] == "" and not S.status.ok, "記號已撤回：之後的空檔不覆蓋")
+        put(lost)
+        mid = crashAt(S.CONFIG)
+        mid[S.CONFIG] = string.sub(defaultText, 1, 9)
+        put(mid)
+        withReader(function(p, c)
+            local r = realReader(p, c)
+            if p == S.CONFIG then FS[S.CONFIG] = "" end
+            return r
+        end, reboot)
+        check(not S.base and FS[S.CONFIG] == "", "接續前殘檔被換成空檔：先不動")
+        advance(61000)
+        check(S.base and not S.status.ok and FS[S.CONFIG] == "", "下輪也不當成自己的殘檔覆寫")
+        put(lost)
+        mid = crashAt(S.HISTORY)
+        mid[S.HISTORY] = nil
+        put(mid)
+        reboot()
+        local same = not S.base
+        for p, text in pairs(mid) do same = same and FS[p] == text end
+        check(same, "重建到一半又弄丟變更紀錄：備份還在就停下，一個檔都不動")
         put(lost)
         withWriter(noWrite(S.CONFIG), reboot)
         check(S.base and not S.status.ok and rawget(FS, S.CONFIG) == nil, "設定檔開不了：狀態顯示失敗")
@@ -1463,21 +1509,14 @@ do
         FS[S.CONFIG] = ""
         reboot()
         check(FS[S.CONFIG] == "" and not S.status.ok, "殘檔被服主換掉過：之後的空檔不覆蓋")
-        for _, at in ipairs({ S.CONFIG, S.STATE }) do
-            put(lost)
-            mid = crashAt(S.CONFIG)
-            mid[S.CONFIG] = string.sub(defaultText, 1, 9)
-            mid[S.STATE] = string.gsub(mid[S.STATE], '"Base.SmallCar":%s*%d+,', "") -- 有新車款，state 才需要重寫
-            put(mid)
-            local failed
-            withWriter(function(p, c, a)
-                if p == at and not failed then failed = true; return nil end
-                return realWriter(p, c, a)
-            end, reboot)
-            check(failed and not S.status.ok, "接續重建時檔案開不了：狀態顯示失敗 " .. at)
-            reboot()
-            check(S.status.ok and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52, "下次開服仍認得自己的殘檔 " .. at)
-        end
+        put(lost)
+        mid = crashAt(S.CONFIG)
+        mid[S.CONFIG] = string.sub(defaultText, 1, 9)
+        put(mid)
+        withWriter(noWrite(S.CONFIG), reboot)
+        check(not S.status.ok, "接續重建時設定檔開不了：狀態顯示失敗")
+        reboot()
+        check(S.status.ok and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52, "下次開服仍認得自己的殘檔")
         put(lost)
         mid = crashAt(S.CONFIG)
         for _, own in ipairs({ '{ "zones": ', rateJson(64) }) do
@@ -1498,10 +1537,7 @@ do
                 "設定檔還在但空的或壞的：不是不見，不覆蓋 " .. #bad)
         end
         put(lost)
-        withWriter(function(p, c, a)
-            if p == S.STATE then return nil end
-            return realWriter(p, c, a)
-        end, reboot)
+        withWriter(noWrite(PENDING), reboot)
         check(rawget(FS, S.CONFIG) == nil and S.status.ok == false and FS[S.STATE] == lost[S.STATE],
             "記不下「正在重建」就不建檔，狀態顯示失敗")
         reboot()
@@ -1510,24 +1546,24 @@ do
             put(lost)
             withWriter(function(p, c, a)
                 local w = realWriter(p, c, a)
-                if p == S.STATE and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = own end
+                if p == PENDING and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = own end
                 return w
             end, reboot)
             check(not S.base and FS[S.CONFIG] == own, "重建途中出現空檔或殘檔：先不動 " .. #own)
             advance(61000)
             check(S.base and not S.status.ok and FS[S.CONFIG] == own, "下輪也不當成自己的殘檔覆寫 " .. #own)
         end
-        for _, at in ipairs({ S.STATE, S.CATALOG }) do
+        for _, at in ipairs({ PENDING, S.HISTORY }) do
             put(lost)
             withWriter(function(p, c, a)
-                if p == S.STATE and at == S.STATE and rawget(FS, S.CONFIG) == nil then
+                if p == PENDING and at == PENDING and rawget(FS, S.CONFIG) == nil then
                     local w = realWriter(p, c, a)
                     FS[S.CONFIG] = rateJson(65)
                     return w
                 end
                 return realWriter(p, c, a)
             end, function()
-                if at == S.STATE then return reboot() end
+                if at == PENDING then return reboot() end
                 withReader(function(p, c)
                     if p == S.HISTORY then FS[S.CONFIG] = rateJson(65) end
                     return realReader(p, c)
@@ -1544,7 +1580,7 @@ do
             "只剩收據：建預設並警告，沒有可還原的版本就不指版本")
         reboot()
         check(S.base and S.state.revision == 1 and rebuilt() and rebuiltWarnings() == 1, "只剩收據重建後再開服：舊根多出的備份不擋下")
-        for _, at in ipairs({ S.CONFIG, DIR .. "backups/config-2.json", S.CATALOG, S.HISTORY, S.STATUS }) do
+        for _, at in ipairs({ PENDING, S.CONFIG, S.STATE, DIR .. "backups/config-2.json", S.CATALOG, S.HISTORY, S.STATUS }) do
             put({ [receipt] = "1\n" })
             mid = crashAt(at)
             put(mid)
@@ -1556,6 +1592,41 @@ do
         withWriter(noWrite(S.HISTORY), reboot)
         reboot()
         check(S.base and S.status.ok and S.state.revision == 1 and #S.history == 1 and rebuiltWarnings() == 1, "只剩收據、第一筆紀錄寫不進去：重開補上")
+        put({ [receipt] = "1\n" })
+        withWriter(noWrite(S.HISTORY), reboot)
+        FS[S.CONFIG] = "{ broken"
+        advance(61000)
+        FS[S.CONFIG] = rateJson(63)
+        reboot()
+        check(S.base and S.status.ok and S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 63 and not rebuilt(),
+            "只剩收據、第一筆沒記下又改壞過設定：修好後照常開服")
+        put({ [receipt] = "1\n" })
+        withWriter(noWrite(S.CONFIG), reboot)
+        check(S.base and not S.status.ok, "只剩收據、設定檔開不了：狀態顯示失敗")
+        reboot()
+        check(S.status.ok and S.state.revision == 1 and rebuiltWarnings() == 1, "只剩收據、上次設定檔開不了：重開仍當成重建並警告")
+        put({ [receipt] = "1\n" })
+        local first = crashAt(S.HISTORY)
+        first[S.HISTORY] = nil
+        for name, change in pairs({
+            ["不只一版"] = function(f) f[S.STATE] = string.gsub(f[S.STATE], '"revision":%s*1', '"revision": 2') end,
+            ["還有別的備份"] = function(f) f[DIR .. "backups/config-5.json"] = rateJson(66) end,
+        }) do
+            local files = {}
+            for p, text in pairs(first) do files[p] = text end
+            change(files)
+            put(files)
+            reboot()
+            local kept = not S.base
+            for p, text in pairs(files) do kept = kept and FS[p] == text end
+            check(kept, "沒有變更紀錄而且不是自己剛寫的第一筆：停下，一個檔都不動 " .. name)
+        end
+        put(lost)
+        reboot()
+        FS[DIR .. "backups/config-4.json"] = rateJson(67)
+        FS[S.CONFIG] = nil
+        reboot()
+        check(S.state.revision == 54 and rebuilt() and rebuilt().restore == 52, "預設內容換過後又刪一次：仍指向最初不見的那一版")
         put(lost)
         FS[DIR .. "backups/config-3.json"] = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
         reboot()
@@ -1575,6 +1646,12 @@ do
         local finishFresh = privateStorage(trace)
         reboot()
         check(S.base and S.state.revision == 1 and not rebuilt() and rebuiltWarnings() == 0, "第一次安裝建預設不警告")
+        lost = M.copy(FS)
+        FS[S.HISTORY] = nil
+        reboot()
+        check(not S.base and rawget(FS, S.HISTORY) == nil and FS[S.STATE] == lost[S.STATE], "沒有收據、有修訂號卻沒有紀錄：照舊停下")
+        put(lost)
+        reboot()
         panelApply(rateJson(50))
         FS[S.CONFIG] = nil
         lost = M.copy(FS)

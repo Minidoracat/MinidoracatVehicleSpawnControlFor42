@@ -64,6 +64,7 @@ Project Zomboid Build 42 MOD。
 | `history.json`、`backups/` | 變更紀錄（最近 50 筆）與最近 10 份生效設定的備份 |
 | `state.json` | 內部狀態（修訂號、各車款第一次出現的時間），不要手改 |
 | `storage.txt` | 自動轉存確認記號，主目錄與各世界的足跡目錄分開記錄；請連同資料保留，不要自行建立 |
+| `rebuilding.txt` | 重建不見的 `config.json` 時的進度記號，不要手改 |
 
 ```json
 {
