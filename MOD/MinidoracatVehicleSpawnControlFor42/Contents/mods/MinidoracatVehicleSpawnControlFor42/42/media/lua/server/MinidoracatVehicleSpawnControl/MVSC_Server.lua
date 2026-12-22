@@ -1016,7 +1016,8 @@ function S.init()
 end
 
 function S.poll()
-    if S.historyUnsaved and not metadataMoved(S.HISTORY) and saveHistory() then S.pendingDropped = true end
+    -- state 也沒寫成時不補：只有紀錄、沒有 state 的資料夾下次開服會被擋下
+    if S.historyUnsaved and metadata[S.STATE] and not metadataMoved(S.HISTORY) and saveHistory() then S.pendingDropped = true end
     if S.pendingDropped then clearPending() end
     local text = S.readText(S.CONFIG)
     if text == nil then return end

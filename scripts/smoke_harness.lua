@@ -1793,6 +1793,11 @@ do
         FS[S.CONFIG] = '{"schema":1}'
         advance(61000)
         check(S.status.ok and S.state.revision == 5 and rebuilt() and rebuilt().restore == nil, "再重存一次：一樣不指版本")
+        put({ [S.CONFIG] = rateJson(60) })
+        withWriter(function() return nil end, reboot)
+        advance(61000)
+        reboot()
+        check(S.status.ok and S.state.revision == 1 and VehicleZoneDistribution.parkingstall.spawnRate == 60, "只有設定檔、開服時整個資料夾不能寫：恢復後重開照常")
         put({})
         local encodeOld = M.jsonEncode
         M.jsonEncode = function(v, pretty)
