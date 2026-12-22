@@ -503,19 +503,23 @@ local function addHistory(entry)
     return writeJson(S.HISTORY, list)
 end
 
--- PENDING＝正在重建 config.json，內容是當時變更紀錄最後一筆的修訂號。writer 開檔即截斷，中斷會留下空檔或預設文字的前段，
--- 有這個記號才認得是自己的殘檔、可以重寫。紀錄多一筆它就自動失效，所以清不掉也不會讓後來的空檔被覆寫。
+-- PENDING＝正在重建 config.json，內容是當時變更紀錄最後一筆的修訂號與重建次數。writer 開檔即截斷，中斷會留下空檔或預設文字的前段，
+-- 有這個記號才認得是自己的殘檔、可以重寫。重建完成必定改到紀錄，舊記號自動失效，清不掉也不會讓後來的空檔被覆寫。
 local PENDING = DIR .. "rebuilding.txt"
+S.pendingDropped = false -- 已撤回但可能沒寫成：同一次開服不再採信磁碟上的舊記號
 local function pendingMark()
     local last = S.history[#S.history]
-    return string.format("%.0f", last and last.revision or 0)
+    return string.format("%.0f.%.0f", last and last.revision or 0, last and last.rebuilds or 0)
 end
 
-local function pending()
-    return exists(PENDING) == true and S.readText(PENDING) == pendingMark()
+-- 讀不到回 nil：不能當成沒有記號，否則重建好的預設會被當成服主的設定
+local function readPending()
+    if S.pendingDropped or exists(PENDING) == false then return "-" end
+    return S.readText(PENDING)
 end
 
 local function clearPending()
+    S.pendingDropped = true
     if exists(PENDING) ~= false and S.readText(PENDING) ~= "-" then writeVerified(PENDING, "-\n") end
 end
 
@@ -711,18 +715,19 @@ function S.applyText(text, source, opts)
     if not writeCatalog(built) then
         warnings[#warnings + 1] = "failed to write " .. S.CATALOG
     end
-    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失
+    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失。
+    -- 內容和上一版相同時不加修訂（反覆刪檔會洗光備份槽），只把重建次數加一，讓記號失效
     local histOk, last = true, S.history[#S.history]
     if not unchanged then
         histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
             changeCount = changes and #changes or nil, rebuilt = opts.rebuilt })
-    elseif opts.rebuilt and not last.rebuilt then
-        last.rebuilt = opts.rebuilt
+    elseif opts.building then
+        last.rebuilt, last.rebuilds = opts.rebuilt, (last.rebuilds or 0) + 1
         histOk = writeJson(S.HISTORY, S.history)
     end
-    if histOk then clearPending()
-    else warnings[#warnings + 1] = "failed to write " .. S.HISTORY end
+    if not histOk then warnings[#warnings + 1] = "failed to write " .. S.HISTORY end
+    if histOk or not opts.building then clearPending() end
     writeStatus(true, source, {}, warnings)
     for _, w in ipairs(warnings) do print(M.LOG .. "config warning: " .. w) end
     if unchanged then
@@ -747,8 +752,8 @@ local function loadHistory(text)
             or type(e.source) ~= "string" or type(e.user) ~= "string" then return nil end
         if e.slot == M.JSON_NULL then e.slot = nil end
         if e.slot ~= nil and e.slot ~= e.revision % S.BACKUP_SLOTS + 1 then return nil end
-        -- 只影響警告，寫壞了不值得擋下開服
-        if not natural(e.rebuilt) or e.rebuilt > e.revision then e.rebuilt = nil end
+        if e.rebuilt ~= nil and (not natural(e.rebuilt) or e.rebuilt > e.revision) then return nil end
+        if e.rebuilds ~= nil and not natural(e.rebuilds) then return nil end
         if e.changeCount ~= nil and not natural(e.changeCount) then return nil end
         if e.changes ~= nil then
             if not record(e.changes) or #e.changes > S.HISTORY_CHANGES then return nil end
@@ -801,12 +806,13 @@ local bootBase, bootBaseDist, interruptedDefault
 -- 沒有收據時兩根都探；有收據就不讀舊根，過時的舊設定本來就可能一直在
 local function configChanged(text)
     local changed
-    if text then changed = S.readText(S.CONFIG) ~= text
+    local now = text and S.readText(S.CONFIG)
+    if text then changed = now ~= text
     else changed = exists(S.CONFIG) ~= false or (exists(RECEIPT) ~= true and existsOld(S.CONFIG) ~= false) end
     if changed then
         print(M.LOG .. S.CONFIG .. " appeared while loading; will retry on next poll")
         -- 出現的不是我們的檔。原本是自己的殘檔（text）時，讀到別的內容才算換過，一時讀不到不算
-        if text == nil or S.readText(S.CONFIG) ~= nil then clearPending() end
+        if text == nil or now ~= nil then clearPending() end
     end
     return changed
 end
@@ -817,12 +823,22 @@ local function applyBoot(text, previous, rebuild)
     local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
     local whole = normalizeText(defaultText)
     local last = S.history[#S.history]
-    rebuild = rebuild or (last and last.rebuilt and text == whole) or (isOwnOrPrefix(text, whole) and pending())
+    local resume = false
+    if isOwnOrPrefix(text, whole) then
+        local mark = readPending()
+        if mark == nil then
+            print(M.LOG .. "cannot read " .. PENDING .. "; will retry on next poll")
+            return false
+        end
+        resume = mark == pendingMark()
+    end
+    rebuild = rebuild or resume
     if text == nil or (rebuild and text ~= whole) then
         if configChanged(text) then return false end
         if rebuild then
             print(M.LOG .. S.CONFIG .. " is missing; rebuilding defaults")
-            if not pending() and not writeVerified(PENDING, pendingMark() .. "\n") then
+            S.pendingDropped = false
+            if not resume and not writeVerified(PENDING, pendingMark() .. "\n") then
                 bootError = "failed to write " .. PENDING
                 clearPending()
             elseif configChanged(text) then return false end
@@ -855,8 +871,9 @@ local function applyBoot(text, previous, rebuild)
         bootError = "failed to create default " .. S.CONFIG
     end
     if not bootError then interruptedDefault = nil end
-    if bootError or not S.applyText(text, "boot", { previous = previous,
-        rebuilt = rebuild and (last and (last.rebuilt or last.revision) or 0) or nil }) then
+    local lost = last and (last.rebuilt or last.revision) or 0
+    if not rebuild and not (last and last.rebuilt and text == whole) then lost = nil end
+    if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = lost, building = rebuild }) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
         writeLive(built)
@@ -900,10 +917,9 @@ local function loadFiles(scripts)
         if not files[S.STATE] then return nil end
         state.revision = math.max(state.revision, history[#history].revision)
     else
-        -- 有收據、第一筆還沒進紀錄就中斷：修訂 1 和它的備份槽是自己剛寫的，從頭重做
+        -- 有收據、第一筆還沒進紀錄就中斷：從下一版接續，不覆寫它的備份槽
         local first = settled and state.revision == 1
         if state.revision > 0 and not first then return nil end
-        state.revision = 0
         for i = 1, S.BACKUP_SLOTS do
             if files[paths[i]] and not (first and i == 1 % S.BACKUP_SLOTS + 1) then return nil end
         end
