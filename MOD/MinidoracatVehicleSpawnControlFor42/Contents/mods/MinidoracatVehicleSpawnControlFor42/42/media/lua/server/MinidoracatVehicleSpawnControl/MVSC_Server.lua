@@ -724,8 +724,8 @@ function S.applyText(text, source, opts)
         histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
             changeCount = changes and #changes or nil, rebuilt = opts.rebuilt })
-    elseif opts.rebuilt and not last.rebuilt then
-        last.rebuilt = opts.rebuilt
+    elseif (opts.rebuilt and not last.rebuilt) or (source == "file" and readPending() ~= "-") then
+        last.rebuilt = last.rebuilt or opts.rebuilt -- 記號還在＝重建那筆紀錄上次沒寫成，補寫後才能撤記號
         histOk = writeJson(S.HISTORY, S.history)
     end
     if not histOk then warnings[#warnings + 1] = "failed to write " .. S.HISTORY end

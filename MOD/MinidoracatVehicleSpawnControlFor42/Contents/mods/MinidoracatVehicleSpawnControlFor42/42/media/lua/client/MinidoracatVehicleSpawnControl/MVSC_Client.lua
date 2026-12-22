@@ -231,6 +231,8 @@ C.handlers = {
             if C.applying then return end
             if C.hasChanges() then emit("stale", args)
             else C.request() end
+        elseif args.ok and args.source == "file" and C.data.status and not C.data.status.ok and not C.applying then
+            C.request() -- 寫壞又改回重建的預設，修訂不變：重抓狀態讓錯誤消失，草稿會保留
         elseif not args.ok and args.source == "file" then
             -- 通知只帶錯誤；警告（含「設定檔不見了」）還在，重新整理前先留著
             local st = C.data.status or {}

@@ -1475,6 +1475,12 @@ do
         reboot()
         check(S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "重建那筆沒有備份可比、又重存過：重開仍警告")
         check(panelApply(FS[S.CONFIG]) and not rebuilt(), "從面板套用同樣的內容：算服主確認過，警告消失")
+        put(lost)
+        withWriter(noWrite(S.HISTORY), reboot)
+        FS[S.CONFIG] = '{"schema":1}'
+        advance(61000)
+        reboot()
+        check(S.status.ok and rebuilt() and rebuilt().restore == 52, "重建那筆紀錄沒寫成、重存一次時補寫：重開仍警告")
         local PENDING = DIR .. "rebuilding.txt"
         put(lost)
         withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
@@ -2211,6 +2217,10 @@ do
     Cl.handlers.changed({ ok = false, source = "file", revision = Cl.data.revision, errors = { "bad" } })
     local now = Cl.data.status
     check(not now.ok and now.errors[1] == "bad" and now.rebuilt.text == "missing" and #now.warnings == 1, "設定檔寫壞的通知不蓋掉「設定檔不見了」的警告")
+    Cl.setWeight("parkingstall", "Base.CarNormal", 66)
+    Cl.handlers.changed({ ok = true, source = "file", revision = Cl.data.revision })
+    check(Cl.data.status.ok and Cl.weightOf("parkingstall", "Base.CarNormal") == 66 and not Cl.stale, "改回重建的預設、修訂不變：面板的錯誤消失，草稿還在")
+    Cl.discard()
     Cl.data.status = st
 end
 
