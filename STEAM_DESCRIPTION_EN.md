@@ -16,7 +16,7 @@ Parking lots, houses and police stations are set separately: how likely a slot i
 
 [h3]Empty parking lots can refill[/h3]
 [img]https://images.steamusercontent.com/ugc/12278859246388708288/303FA4C71AD859CC8B3E4BA24BB96A1B160EA447/[/img]
-A lot that's been emptied and then left alone for a long time gets new vehicles. Off by default; it only adds vehicles and never touches existing ones. The spawn chance per slot is raised in this clip; how many you get depends on your settings.
+Parking lots nobody has visited for a long time get new vehicles when they've run low. Off by default; it only adds vehicles and never touches existing ones. The spawn chance per slot is raised in this clip; how many you get depends on your settings.
 
 [h2]🚀 Getting started[/h2]
 [olist]
