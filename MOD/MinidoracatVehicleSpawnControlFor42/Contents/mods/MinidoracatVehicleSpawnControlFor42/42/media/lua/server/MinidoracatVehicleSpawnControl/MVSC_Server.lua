@@ -650,7 +650,12 @@ function S.applyText(text, source, opts)
     -- 開服時和上一筆紀錄內容相同：照常重套（重開服後分布表回到原狀），但不加修訂號、不備份、不寫變更紀錄，
     -- 否則每次重啟都留一筆「與前一版內容相同」，10 個備份槽幾天內就被同一份設定洗掉（服主 2026-10-03 要求）。
     -- changes 為 nil（沒有上一筆可比，例如第一次開服）照常記成新修訂
-    local unchanged = source == "boot" and changes ~= nil and #changes == 0
+    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失。
+    -- 檔案內容還是預設（這時 S.cfg 就是預設）代表服主沒處理過，頂多重存了一次：沿用同一筆，警告與補車足跡都留著
+    local last = S.history[#S.history]
+    local untouched = (source == "boot" or source == "file") and last and last.rebuilt
+        and #M.changes(M.toRaw(S.cfg), M.toRaw(cfg)) == 0
+    local unchanged = untouched or source == "boot" and changes ~= nil and #changes == 0
     -- 先完成純計算再寫檔與改表：M.build 失敗時不污染 S.cfg、不寫 config.json
     local built = M.build(S.base, cfg, S.info)
     local prevDisk, prevLastText, expected, writtenReadBack, wroteConfig
@@ -714,17 +719,13 @@ function S.applyText(text, source, opts)
     if not writeCatalog(built) then
         warnings[#warnings + 1] = "failed to write " .. S.CATALOG
     end
-    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失；
-    -- 服主只是把檔案重存一次（內容沒變）不算改設定，否則警告會消失、補車足跡會被暫用的預設清空
-    local histOk, last = true, S.history[#S.history]
-    local lost = opts.rebuilt
-    if source == "file" and last and changes and #changes == 0 then lost = last.rebuilt end
+    local histOk = true
     if not unchanged then
         histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
-            changeCount = changes and #changes or nil, rebuilt = lost })
-    elseif lost and not last.rebuilt then
-        last.rebuilt = lost
+            changeCount = changes and #changes or nil, rebuilt = opts.rebuilt })
+    elseif opts.rebuilt and not last.rebuilt then
+        last.rebuilt = opts.rebuilt
         histOk = writeJson(S.HISTORY, S.history)
     end
     if not histOk then warnings[#warnings + 1] = "failed to write " .. S.HISTORY end
@@ -732,7 +733,7 @@ function S.applyText(text, source, opts)
     writeStatus(true, source, {}, warnings)
     for _, w in ipairs(warnings) do print(M.LOG .. "config warning: " .. w) end
     if unchanged then
-        print(M.LOG .. "config unchanged since revision " .. S.state.revision .. ", re-applied without a new revision (boot)")
+        print(M.LOG .. "config unchanged since revision " .. S.state.revision .. ", re-applied without a new revision (" .. source .. ")")
     else
         print(M.LOG .. "applied config revision " .. S.state.revision .. " (" .. source .. (opts.user and (", " .. opts.user) or "") .. ")")
     end
@@ -871,8 +872,7 @@ local function applyBoot(text, previous, rebuild)
         bootError = "failed to create default " .. S.CONFIG
     end
     if not bootError then interruptedDefault = nil end
-    local lost = last and (last.rebuilt or last.revision) or 0
-    if not rebuild and not (last and last.rebuilt and text == whole) then lost = nil end
+    local lost = rebuild and (last and last.revision or 0) or nil
     if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = lost }) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)

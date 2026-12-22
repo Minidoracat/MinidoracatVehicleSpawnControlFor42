@@ -1464,10 +1464,16 @@ do
             reboot()
             FS[S.CONFIG] = same
             advance(61000)
-            check(S.status.ok and rebuilt() and rebuilt().restore == 52, "把重建的預設重存一次、內容沒變：警告還在 " .. #same)
+            check(S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "把重建的預設重存一次、內容沒變：警告還在、不加修訂 " .. #same)
             reboot()
-            check(S.status.ok and rebuilt() and rebuilt().restore == 52, "重開後警告也還在 " .. #same)
+            check(S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "重開後警告也還在 " .. #same)
         end
+        put(lost)
+        withWriter(noWrite(DIR .. "backups/config-4.json"), reboot)
+        check(S.status.ok and rebuilt() and rebuilt().restore == 52 and not S.history[#S.history].slot, "重建時備份槽寫不進去：照常警告")
+        FS[S.CONFIG] = '{"schema":1}'
+        reboot()
+        check(S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "重建那筆沒有備份可比、又重存過：重開仍警告")
         check(panelApply(FS[S.CONFIG]) and not rebuilt(), "從面板套用同樣的內容：算服主確認過，警告消失")
         local PENDING = DIR .. "rebuilding.txt"
         put(lost)
@@ -1712,7 +1718,7 @@ do
         FS[DIR .. "backups/config-4.json"] = rateJson(67)
         FS[S.CONFIG] = nil
         reboot()
-        check(S.state.revision == 54 and rebuilt() and rebuilt().restore == 52, "預設內容換過後又刪一次：仍指向最初不見的那一版")
+        check(S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "預設內容換過後又刪一次：仍指向最初不見的那一版")
         put(lost)
         FS[DIR .. "backups/config-3.json"] = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
         reboot()
@@ -1760,6 +1766,9 @@ do
         reboot()
         check(S.base and S.state.revision == 5 and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == nil and rebuiltWarnings() == 1,
             "不見的那版本來就是預設：警告但不加修訂、不指版本")
+        FS[S.CONFIG] = '{"schema":1}'
+        advance(61000)
+        check(S.status.ok and S.state.revision == 5 and rebuilt() and rebuilt().restore == nil, "再重存一次：一樣不指版本")
         put({})
         local encodeOld = M.jsonEncode
         M.jsonEncode = function(v, pretty)
