@@ -1477,10 +1477,28 @@ do
         check(panelApply(FS[S.CONFIG]) and not rebuilt(), "從面板套用同樣的內容：算服主確認過，警告消失")
         put(lost)
         withWriter(noWrite(S.HISTORY), reboot)
+        withWriter(noWrite(S.HISTORY), function()
+            FS[S.CONFIG] = "{"
+            advance(61000)
+        end)
         FS[S.CONFIG] = '{"schema":1}'
         advance(61000)
         reboot()
-        check(S.status.ok and rebuilt() and rebuilt().restore == 52, "重建那筆紀錄沒寫成、重存一次時補寫：重開仍警告")
+        check(S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "重建那筆紀錄連兩次沒寫成、中間還寫壞過：輪詢補寫，重開仍警告")
+        put(lost)
+        withWriter(noWrite(S.HISTORY), reboot)
+        FS[S.HISTORY] = "someone else"
+        advance(61000)
+        check(FS[S.HISTORY] == "someone else", "變更紀錄被換過：不補寫蓋掉")
+        put(lost)
+        reboot()
+        panelApply(FS[S.CONFIG])
+        FS[S.CONFIG] = nil -- 不見的本來就是預設：修訂不變，記號不會自動失效
+        withWriter(noWrite(S.HISTORY), reboot)
+        advance(61000)
+        FS[S.CONFIG] = ""
+        reboot()
+        check(FS[S.CONFIG] == "" and not S.status.ok, "紀錄補寫成功後記號也撤掉：之後的空檔不覆蓋")
         local PENDING = DIR .. "rebuilding.txt"
         put(lost)
         withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)

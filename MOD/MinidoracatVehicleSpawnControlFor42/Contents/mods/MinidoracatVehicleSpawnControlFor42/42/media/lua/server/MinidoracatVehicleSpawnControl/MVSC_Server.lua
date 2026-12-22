@@ -150,6 +150,12 @@ local function writeJson(path, value)
     return ok
 end
 
+-- 磁碟上的已經不是我們最後寫成的那份（被換掉、寫到一半、讀不到）
+local function metadataMoved(path)
+    local prior = metadata[path]
+    return exists(path) ~= (prior ~= nil) or (prior and S.readText(path) ~= prior)
+end
+
 local function existsOld(path)
     return fileExists(getMyDocumentFolder() .. "/Lua/" .. path)
 end
@@ -496,11 +502,17 @@ local function writeStatus(ok, source, errors, warnings)
     S.saveStatus()
 end
 
+S.historyUnsaved = false -- 記憶體裡的紀錄還沒寫成，輪詢時補寫
+local function saveHistory()
+    S.historyUnsaved = not writeJson(S.HISTORY, S.history)
+    return not S.historyUnsaved
+end
+
 local function addHistory(entry)
     local list = S.history
     list[#list + 1] = entry
     while #list > S.HISTORY_MAX do table.remove(list, 1) end
-    return writeJson(S.HISTORY, list)
+    return saveHistory()
 end
 
 -- PENDING＝正在重建 config.json，內容是當時變更紀錄最後一筆的修訂號，紀錄多一筆就自動失效。
@@ -632,8 +644,7 @@ function S.applyText(text, source, opts)
     end
     if source ~= "boot" then
         for _, path in ipairs({ S.STATE, S.HISTORY }) do
-            local prior = metadata[path]
-            if exists(path) ~= (prior ~= nil) or (prior and S.readText(path) ~= prior) then
+            if metadataMoved(path) then
                 if S.status.storageError ~= path then
                     local message = "Changed or unreadable " .. path .. "; check the file before restarting."
                     print(M.LOG .. message)
@@ -724,9 +735,9 @@ function S.applyText(text, source, opts)
         histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
             changeCount = changes and #changes or nil, rebuilt = opts.rebuilt })
-    elseif (opts.rebuilt and not last.rebuilt) or (source == "file" and readPending() ~= "-") then
-        last.rebuilt = last.rebuilt or opts.rebuilt -- 記號還在＝重建那筆紀錄上次沒寫成，補寫後才能撤記號
-        histOk = writeJson(S.HISTORY, S.history)
+    elseif opts.rebuilt and not last.rebuilt then
+        last.rebuilt = opts.rebuilt
+        histOk = saveHistory()
     end
     if not histOk then warnings[#warnings + 1] = "failed to write " .. S.HISTORY end
     if histOk or not opts.rebuilt then clearPending() end
@@ -958,7 +969,7 @@ local function loadFiles(scripts)
         end
         if not S.copyLegacy(DIR, paths, files, fromOld) then return nil end
     end
-    metadata[S.STATE], metadata[S.HISTORY] = files[S.STATE], files[S.HISTORY]
+    metadata[S.STATE], metadata[S.HISTORY], S.historyUnsaved = files[S.STATE], files[S.HISTORY], false
     return state, history, files[S.CONFIG], previous, rebuild
 end
 
@@ -1005,6 +1016,7 @@ function S.init()
 end
 
 function S.poll()
+    if S.historyUnsaved and not metadataMoved(S.HISTORY) and saveHistory() then S.pendingDropped = true end
     if S.pendingDropped then clearPending() end
     local text = S.readText(S.CONFIG)
     if text == nil then return end
