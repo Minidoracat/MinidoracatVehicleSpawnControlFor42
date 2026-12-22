@@ -628,8 +628,8 @@ local function onTick()
     if not S.base then return end
     local now = getTimestamp()
     if not T.dir then
-        -- 設定開服時損毀會暫用預設值，不可把它當成服主要清掉足跡。
-        if not S.status or not S.status.ok or now < (T.retryAt or 0) then return end
+        -- 設定開服時損毀會暫用預設值、不見了會重建預設，都不可當成服主要清掉足跡；等改過設定或還原再載入。
+        if not S.status or not S.status.ok or S.status.rebuilt or now < (T.retryAt or 0) then return end
         T.init()
         if not T.dir then
             -- 損毀的全地圖足跡可能耗時逾一秒才讀完，留時間讓服主核對。

@@ -1427,6 +1427,57 @@ do
         reboot()
         check(S.base and S.status.ok and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52,
             "寫完設定、還沒寫紀錄就中斷：重開仍有警告並指向第 52 版")
+        local function noWrite(path, after)
+            return function(p, c, a)
+                if p == path and (not after or after()) then return nil end
+                return realWriter(p, c, a)
+            end
+        end
+        put(lost)
+        withWriter(noWrite(S.STATE, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
+        check(S.status.ok and hasWarn("failed to write " .. S.STATE), "建好預設後 state 寫不進去：照常運作並警告")
+        reboot()
+        check(S.state.revision == 53 and #S.history == 50 and rebuilt() and rebuilt().restore == 52, "重開後仍指向第 52 版，不多一筆紀錄")
+        withWriter(noWrite(S.STATE), function() M.ServerNet.handlers.restore(ME, { revision = 52 }) end)
+        reboot()
+        check(S.state.revision == 54 and VehicleZoneDistribution.parkingstall.spawnRate == 42 and not rebuilt() and rebuiltWarnings() == 0,
+            "還原時 state 寫不進去：重開後警告不復活")
+        for _, odd in ipairs({ 53, 60 }) do
+            put(lost)
+            reboot()
+            FS[S.STATE] = string.gsub(FS[S.STATE], '"rebuilt":%s*%d+', '"rebuilt": ' .. odd)
+            reboot()
+            check(S.base and S.state.revision == 53 and not (rebuilt() and rebuilt().restore), "state 記的版本不比目前舊：不指向按不了還原的版本 " .. odd)
+        end
+        put(lost)
+        withWriter(noWrite(S.CONFIG), reboot)
+        check(S.base and not S.status.ok and rawget(FS, S.CONFIG) == nil, "設定檔開不了：狀態顯示失敗")
+        FS[S.CONFIG] = ""
+        reboot()
+        check(FS[S.CONFIG] == "" and not S.status.ok, "我們沒開過設定檔：之後出現的空檔不覆蓋")
+        put(lost)
+        withWriter(truncWriter(function(p) return p == S.CONFIG end, string.sub(defaultText, 1, 9)), reboot)
+        check(S.base and not S.status.ok, "預設檔被截斷：狀態顯示失敗")
+        FS[S.CONFIG] = '{ "zones": '
+        advance(61000)
+        FS[S.CONFIG] = ""
+        reboot()
+        check(FS[S.CONFIG] == "" and not S.status.ok, "殘檔被服主換掉過：之後的空檔不覆蓋")
+        for _, at in ipairs({ S.CONFIG, S.STATE }) do
+            put(lost)
+            mid = crashAt(S.CONFIG)
+            mid[S.CONFIG] = string.sub(defaultText, 1, 9)
+            mid[S.STATE] = string.gsub(mid[S.STATE], '"Base.SmallCar":%s*%d+,', "") -- 有新車款，state 才需要重寫
+            put(mid)
+            local failed
+            withWriter(function(p, c, a)
+                if p == at and not failed then failed = true; return nil end
+                return realWriter(p, c, a)
+            end, reboot)
+            check(failed and not S.status.ok, "接續重建時檔案開不了：狀態顯示失敗 " .. at)
+            reboot()
+            check(S.status.ok and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52, "下次開服仍認得自己的殘檔 " .. at)
+        end
         put(lost)
         mid = crashAt(S.CONFIG)
         for _, own in ipairs({ '{ "zones": ', rateJson(64) }) do
@@ -1455,6 +1506,17 @@ do
             "記不下「正在重建」就不建檔，狀態顯示失敗")
         reboot()
         check(S.base and S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "寫得進去後重開就建好")
+        for _, own in ipairs({ "", string.sub(defaultText, 1, 9) }) do
+            put(lost)
+            withWriter(function(p, c, a)
+                local w = realWriter(p, c, a)
+                if p == S.STATE and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = own end
+                return w
+            end, reboot)
+            check(not S.base and FS[S.CONFIG] == own, "重建途中出現空檔或殘檔：先不動 " .. #own)
+            advance(61000)
+            check(S.base and not S.status.ok and FS[S.CONFIG] == own, "下輪也不當成自己的殘檔覆寫 " .. #own)
+        end
         for _, at in ipairs({ S.STATE, S.CATALOG }) do
             put(lost)
             withWriter(function(p, c, a)
@@ -1482,6 +1544,18 @@ do
             "只剩收據：建預設並警告，沒有可還原的版本就不指版本")
         reboot()
         check(S.base and S.state.revision == 1 and rebuilt() and rebuiltWarnings() == 1, "只剩收據重建後再開服：舊根多出的備份不擋下")
+        for _, at in ipairs({ S.CONFIG, DIR .. "backups/config-2.json", S.CATALOG, S.HISTORY, S.STATUS }) do
+            put({ [receipt] = "1\n" })
+            mid = crashAt(at)
+            put(mid)
+            reboot()
+            check(S.base and S.status.ok and S.state.revision == 1 and #S.history == 1 and FS[S.CONFIG] == defaultText and rebuiltWarnings() == 1,
+                "只剩收據、重建到一半中斷：重開接續 " .. at)
+        end
+        put({ [receipt] = "1\n" })
+        withWriter(noWrite(S.HISTORY), reboot)
+        reboot()
+        check(S.base and S.status.ok and S.state.revision == 1 and #S.history == 1 and rebuiltWarnings() == 1, "只剩收據、第一筆紀錄寫不進去：重開補上")
         put(lost)
         FS[DIR .. "backups/config-3.json"] = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
         reboot()
@@ -1958,6 +2032,15 @@ local cfgv = M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, s
 check(M.diff == nil, "M.diff 已移除")
 check(#M.changes(raw, M.toRaw(cfgv)) == 0, "validate 後轉回原格式沒有差異")
 check(#M.changes(raw, { schema = 1, newVehicles = "keep", sources = {}, vehicles = {}, zones = {} }) == 3, "有差異時逐項列出")
+
+do
+    local st = Cl.data.status
+    Cl.data.status = { ok = true, errors = {}, warnings = { "missing" }, rebuilt = { text = "missing" } }
+    Cl.handlers.changed({ ok = false, source = "file", revision = Cl.data.revision, errors = { "bad" } })
+    local now = Cl.data.status
+    check(not now.ok and now.errors[1] == "bad" and now.rebuilt.text == "missing" and #now.warnings == 1, "設定檔寫壞的通知不蓋掉「設定檔不見了」的警告")
+    Cl.data.status = st
+end
 
 print("情境十六之二：草稿的基準修訂（過期時放棄、重新載入、還原、數量與明細一致）")
 Cl.discard()
@@ -3246,6 +3329,20 @@ R.fillBlock(LOT_BLOCK, getTimestamp())
 check(#PLACED == 10, "引擎記錄 3000 遊戲小時前有人（約現實 187 小時）：開啟當天就補")
 worldAge = 1000
 LOTZONE.since = 500
+do
+    T.save(getTimestamp())
+    local a, b, since, cells = T.dir .. "tracker-a.txt", T.dir .. "tracker-b.txt", T.enabledAt, T.count()
+    local keepA, keepB = FS[a], FS[b]
+    FS[S.CONFIG] = nil
+    S.base, T.dir, T.enabledAt, T.cells, T.refilled, R.cfgSeen, R.on = nil, nil, nil, {}, {}, nil, false
+    fire("OnInitGlobalModData", false)
+    advance(61000)
+    advance(1000)
+    check(S.status.ok and S.status.rebuilt and not R.on and FS[a] == keepA and FS[b] == keepB, "設定檔不見、重建預設：補車先停著，不清足跡")
+    M.ServerNet.handlers.restore(ME, { revision = S.status.rebuilt.restore })
+    advance(1000)
+    check(cells > 0 and R.on and T.enabledAt == since and T.count() == cells, "還原後補車接著原本的足跡")
+end
 VehicleZoneDistribution.parkingstall.spawnRate = nil
 writeConfig({})
 advance(61000)

@@ -232,7 +232,10 @@ C.handlers = {
             if C.hasChanges() then emit("stale", args)
             else C.request() end
         elseif not args.ok and args.source == "file" then
-            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {} }
+            -- 通知只帶錯誤；警告（含「設定檔不見了」）還在，重新整理前先留著
+            local st = C.data.status or {}
+            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {},
+                warnings = st.warnings, rebuilt = st.rebuilt, newVehicles = st.newVehicles }
             emit("status", args)
         end
     end,

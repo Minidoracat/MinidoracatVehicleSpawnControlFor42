@@ -325,8 +325,9 @@ local function loadState(text)
         if type(full) ~= "string" or not natural(at) then return nil end
     end
     -- 只影響警告與接續重建，寫壞了不值得擋下開服
-    if not natural(st.rebuilt) then st.rebuilt = nil end
-    if st.rebuilding ~= true then st.rebuilding = nil end
+    for _, key in ipairs({ "rebuilt", "rebuilding" }) do
+        if not natural(st[key]) or st[key] > st.revision then st[key] = nil end
+    end
     return st
 end
 
@@ -608,6 +609,10 @@ function S.applyText(text, source, opts)
         for _, e in ipairs(errors) do print(M.LOG .. "config rejected (" .. source .. "): " .. e) end
         if not opts.write then -- 面板送錯只回給送的人，不蓋掉檔案狀態
             rejectedText = text
+            if S.state.rebuilding then -- 殘檔已被服主換掉，之後的空檔不是我們的
+                S.state.rebuilding = nil
+                if not writeJson(S.STATE, S.state) then warnings[#warnings + 1] = "failed to write " .. S.STATE end
+            end
             writeStatus(false, source, errors, warnings)
         end
         notify(false, source, errors)
@@ -683,10 +688,9 @@ function S.applyText(text, source, opts)
     end
     rejectedText = nil
     S.cfg = cfg
-    -- rebuilt＝不見的是哪一版設定。重建的預設還在生效就留著（重開、再刪一次都不換），有人改設定或還原才清掉
-    if opts.rebuilt then S.state.rebuilt = S.state.rebuilt or S.state.revision
-    elseif not unchanged then S.state.rebuilt = nil end
-    S.state.rebuilding = nil
+    -- rebuilt＝不見的是哪一版設定，重建的預設還在生效就留著。進變更紀錄前保留 rebuilding，中斷了下次接續
+    S.state.rebuilt = opts.rebuilt
+    S.state.rebuilding = not unchanged and opts.rebuilt or nil
     if not unchanged then S.state.revision = S.state.revision + 1 end
     if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
         warnings[#warnings + 1] = "failed to write " .. S.STATE
@@ -707,6 +711,9 @@ function S.applyText(text, source, opts)
             changeCount = changes and #changes or nil })
         if not histOk then
             warnings[#warnings + 1] = "failed to write " .. S.HISTORY
+        elseif S.state.rebuilding then
+            S.state.rebuilding = nil
+            if not writeJson(S.STATE, S.state) then warnings[#warnings + 1] = "failed to write " .. S.STATE end
         end
     end
     writeStatus(true, source, {}, warnings)
@@ -796,17 +803,26 @@ local function applyBoot(text, previous, rebuild)
     local bootError
     local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
     local whole = normalizeText(defaultText)
-    -- rebuilding＝上次重建沒做完：檔案是預設文字的開頭（含空檔）就接著寫。沒有這個標記的空檔、殘檔不是我們的，不碰
+    local lost = S.state.rebuilt or S.state.rebuilding or S.state.revision
+    -- rebuilding＝上次重建沒做完（值是不見的那一版）：檔案是預設文字的開頭（含空檔）就接著寫。沒有這個標記的空檔、殘檔不是我們的，不碰
     rebuild = rebuild or (S.state.rebuilding and (text == nil or isOwnOrPrefix(text, whole)))
         or (S.state.rebuilt and text == whole)
-    if not rebuild then S.state.rebuilding = nil end
+    S.state.rebuilding = nil
     if text == nil or (rebuild and text ~= whole) then
         if configChanged(text) then return false end
         if rebuild then
             print(M.LOG .. S.CONFIG .. " is missing; rebuilding defaults")
-            S.state.rebuilding = true
-            if not writeJson(S.STATE, S.state) then bootError = "failed to write " .. S.STATE
-            elseif configChanged(text) then return false end
+            S.state.rebuilding = lost
+            local marked = writeJson(S.STATE, S.state)
+            if not marked then
+                bootError = "failed to write " .. S.STATE
+                S.state.rebuilding = text and lost or nil -- 接續時磁碟上還有我們的殘檔
+            elseif configChanged(text) then
+                -- 還沒開過設定檔的 writer：撤回標記，免得下輪把服主剛放的空檔、殘檔當成自己的接著寫
+                S.state.rebuilding = nil
+                if not writeJson(S.STATE, S.state) then print(M.LOG .. "failed to write " .. S.STATE) end
+                return false
+            end
         end
         interruptedDefault = nil
         local ok, readBack, reason
@@ -819,16 +835,15 @@ local function applyBoot(text, previous, rebuild)
         else
             bootError = "failed to create default " .. S.CONFIG
             print(M.LOG .. bootError)
-            if reason ~= "open" then
-                local cur = readBack or S.readText(S.CONFIG)
-                local expected = normalizeText(defaultText)
-                if cur == nil then
-                    pendingRestore = { creating = true, expected = expected }
-                    interruptedDefault = pendingRestore
-                elseif isOwnOrPrefix(cur, expected) then
-                    interruptedDefault = { fragment = cur }
-                    text = cur
-                end
+            local cur = readBack or S.readText(S.CONFIG)
+            if (reason == "open" and text == nil) or (cur ~= nil and not isOwnOrPrefix(cur, whole)) then
+                S.state.rebuilding = nil -- 磁碟上沒有我們的殘檔
+            elseif cur == nil then
+                pendingRestore = { creating = true, expected = whole }
+                interruptedDefault = pendingRestore
+            else
+                interruptedDefault = { fragment = cur }
+                text = cur
             end
         end
     -- 開服途中拋錯再試：看過內容的殘檔必須逐字相同，未讀回的才比對預設檔前綴。
@@ -837,7 +852,7 @@ local function applyBoot(text, previous, rebuild)
         bootError = "failed to create default " .. S.CONFIG
     end
     if not bootError then interruptedDefault = nil end
-    if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = rebuild }) then
+    if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = rebuild and lost or nil }) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
         writeLive(built)
@@ -880,6 +895,8 @@ local function loadFiles(scripts)
     if #history > 0 then
         if not files[S.STATE] then return nil end
         state.revision = math.max(state.revision, history[#history].revision)
+    elseif state.rebuilding then
+        state.revision = 0 -- 只剩收據時重建做到一半：第一筆還沒進變更紀錄，從頭重做
     elseif state.revision > 0 then
         return nil
     else
