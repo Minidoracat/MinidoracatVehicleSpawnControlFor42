@@ -503,13 +503,13 @@ local function addHistory(entry)
     return writeJson(S.HISTORY, list)
 end
 
--- PENDING＝正在重建 config.json，內容是當時變更紀錄最後一筆的修訂號與重建次數。writer 開檔即截斷，中斷會留下空檔或預設文字的前段，
--- 有這個記號才認得是自己的殘檔、可以重寫。重建完成必定改到紀錄，舊記號自動失效，清不掉也不會讓後來的空檔被覆寫。
+-- PENDING＝正在重建 config.json，內容是當時變更紀錄最後一筆的修訂號，紀錄多一筆就自動失效。
+-- writer 開檔即截斷，中斷會留下空檔或預設文字的前段，有這個記號才認得是自己的殘檔、可以重寫。
 local PENDING = DIR .. "rebuilding.txt"
-S.pendingDropped = false -- 已撤回但可能沒寫成：同一次開服不再採信磁碟上的舊記號
+S.pendingDropped = false -- 該撤回但沒寫成：不再採信磁碟上的舊記號，輪詢時再撤到成功為止
 local function pendingMark()
     local last = S.history[#S.history]
-    return string.format("%.0f.%.0f", last and last.revision or 0, last and last.rebuilds or 0)
+    return string.format("%.0f", last and last.revision or 0)
 end
 
 -- 讀不到回 nil：不能當成沒有記號，否則重建好的預設會被當成服主的設定
@@ -519,8 +519,7 @@ local function readPending()
 end
 
 local function clearPending()
-    S.pendingDropped = true
-    if exists(PENDING) ~= false and S.readText(PENDING) ~= "-" then writeVerified(PENDING, "-\n") end
+    S.pendingDropped = exists(PENDING) ~= false and S.readText(PENDING) ~= "-" and not writeVerified(PENDING, "-\n")
 end
 
 -- 通知線上管理員（MVSC_ServerNet 提供）。通知失敗不能中斷套用：此時修訂號已遞增、表已改好，
@@ -715,19 +714,21 @@ function S.applyText(text, source, opts)
     if not writeCatalog(built) then
         warnings[#warnings + 1] = "failed to write " .. S.CATALOG
     end
-    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失。
-    -- 內容和上一版相同時不加修訂（反覆刪檔會洗光備份槽），只把重建次數加一，讓記號失效
+    -- 紀錄上的 rebuilt＝這筆是設定檔不見後重建的，值是不見的那一版。最後一筆有它就警告，改設定或還原會多一筆，警告自然消失；
+    -- 服主只是把檔案重存一次（內容沒變）不算改設定，否則警告會消失、補車足跡會被暫用的預設清空
     local histOk, last = true, S.history[#S.history]
+    local lost = opts.rebuilt
+    if source == "file" and last and changes and #changes == 0 then lost = last.rebuilt end
     if not unchanged then
         histOk = addHistory({ revision = S.state.revision, at = getTimestampMs(), source = source, user = opts.user or "", slot = slot,
             changes = changes and M.head(changes, S.HISTORY_CHANGES) or nil,
-            changeCount = changes and #changes or nil, rebuilt = opts.rebuilt })
-    elseif opts.building then
-        last.rebuilt, last.rebuilds = opts.rebuilt, (last.rebuilds or 0) + 1
+            changeCount = changes and #changes or nil, rebuilt = lost })
+    elseif lost and not last.rebuilt then
+        last.rebuilt = lost
         histOk = writeJson(S.HISTORY, S.history)
     end
     if not histOk then warnings[#warnings + 1] = "failed to write " .. S.HISTORY end
-    if histOk or not opts.building then clearPending() end
+    if histOk or not opts.rebuilt then clearPending() end
     writeStatus(true, source, {}, warnings)
     for _, w in ipairs(warnings) do print(M.LOG .. "config warning: " .. w) end
     if unchanged then
@@ -753,7 +754,6 @@ local function loadHistory(text)
         if e.slot == M.JSON_NULL then e.slot = nil end
         if e.slot ~= nil and e.slot ~= e.revision % S.BACKUP_SLOTS + 1 then return nil end
         if e.rebuilt ~= nil and (not natural(e.rebuilt) or e.rebuilt > e.revision) then return nil end
-        if e.rebuilds ~= nil and not natural(e.rebuilds) then return nil end
         if e.changeCount ~= nil and not natural(e.changeCount) then return nil end
         if e.changes ~= nil then
             if not record(e.changes) or #e.changes > S.HISTORY_CHANGES then return nil end
@@ -834,7 +834,7 @@ local function applyBoot(text, previous, rebuild)
     end
     rebuild = rebuild or resume
     if text == nil or (rebuild and text ~= whole) then
-        if configChanged(text) then return false end
+        if not resume and configChanged(text) then return false end
         if rebuild then
             print(M.LOG .. S.CONFIG .. " is missing; rebuilding defaults")
             S.pendingDropped = false
@@ -873,7 +873,7 @@ local function applyBoot(text, previous, rebuild)
     if not bootError then interruptedDefault = nil end
     local lost = last and (last.rebuilt or last.revision) or 0
     if not rebuild and not (last and last.rebuilt and text == whole) then lost = nil end
-    if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = lost, building = rebuild }) then
+    if bootError or not S.applyText(text, "boot", { previous = previous, rebuilt = lost }) then
         -- 開服時保留原檔，套用原始分布並讓目錄、狀態與輪詢仍可用。
         local built = M.build(S.base, S.cfg, S.info)
         writeLive(built)
@@ -1005,6 +1005,7 @@ function S.init()
 end
 
 function S.poll()
+    if S.pendingDropped then clearPending() end
     local text = S.readText(S.CONFIG)
     if text == nil then return end
     if pendingRestore then

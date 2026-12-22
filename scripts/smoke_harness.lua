@@ -1452,34 +1452,37 @@ do
         FS[S.CONFIG] = nil
         reboot()
         check(S.state.revision == 55 and rebuilt() and rebuilt().restore == 54, "還原後 state 沒寫成又刪一次：指向剛還原的那一版")
-        for _, odd in ipairs({ "60", "-1", '"x"', '1, "rebuilds": -1' }) do
+        for _, odd in ipairs({ "60", "-1", '"x"' }) do
             put(lost)
             reboot()
             FS[S.HISTORY] = string.gsub(FS[S.HISTORY], '"rebuilt":%s*%d+', '"rebuilt": ' .. odd)
             reboot()
             check(not S.base, "紀錄裡重建的欄位壞了：和其他欄位一樣停下，不默默丟掉警告 " .. odd)
         end
+        for _, same in ipairs({ '{"schema":1}', defaultText .. "\n" }) do
+            put(lost)
+            reboot()
+            FS[S.CONFIG] = same
+            advance(61000)
+            check(S.status.ok and rebuilt() and rebuilt().restore == 52, "把重建的預設重存一次、內容沒變：警告還在 " .. #same)
+            reboot()
+            check(S.status.ok and rebuilt() and rebuilt().restore == 52, "重開後警告也還在 " .. #same)
+        end
+        check(panelApply(FS[S.CONFIG]) and not rebuilt(), "從面板套用同樣的內容：算服主確認過，警告消失")
         local PENDING = DIR .. "rebuilding.txt"
         put(lost)
         withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
-        check(rawget(FS, PENDING) == "52.0\n" and S.status.ok, "重建完成但記號清不掉：照常運作")
+        check(rawget(FS, PENDING) == "52\n" and S.status.ok, "重建完成但記號清不掉：照常運作")
         FS[S.CONFIG] = ""
         reboot()
         check(FS[S.CONFIG] == "" and not S.status.ok, "清不掉的記號已失效：之後的空檔不覆蓋")
         put(lost)
         reboot()
-        for n = 1, 2 do -- 重建的預設還在生效時又刪：不加修訂，記號一樣要失效
-            FS[S.CONFIG] = nil
-            withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
-            check(S.status.ok and S.state.revision == 53 and rawget(FS, PENDING) ~= "-\n", "同版重建完成但記號清不掉 " .. n)
-            local whole = FS[S.CONFIG]
-            FS[S.CONFIG] = ""
-            reboot()
-            check(FS[S.CONFIG] == "" and not S.status.ok, "同版重建後清不掉的記號也失效 " .. n)
-            FS[S.CONFIG] = whole
-            reboot()
-            check(S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "放回後照舊警告 " .. n)
-        end
+        FS[S.CONFIG] = nil -- 重建的預設還在生效時又刪：不加修訂，記號不會自動失效
+        withWriter(noWrite(PENDING, function() return rawget(FS, S.CONFIG) ~= nil end), reboot)
+        check(S.status.ok and S.state.revision == 53 and rawget(FS, PENDING) == "53\n", "同版重建完成但記號清不掉")
+        advance(61000)
+        check(rawget(FS, PENDING) == "-\n", "下次輪詢再撤一次")
         put(lost)
         mid = crashAt(S.HISTORY)
         put(mid)
@@ -1523,8 +1526,9 @@ do
         check(S.base and FS[S.CONFIG] == "" and not S.status.ok, "開檔前換檔、記號撤不掉：同一次開服不再採信")
         put(lost)
         withWriter(function(p, c, a)
+            if p == PENDING and rawget(FS, S.CONFIG) ~= nil then return nil end
             local w = realWriter(p, c, a)
-            if p == PENDING and rawget(FS, S.CONFIG) == nil then FS[S.CONFIG] = rateJson(65) end
+            if p == PENDING then FS[S.CONFIG] = rateJson(65) end
             return w
         end, reboot)
         FS[S.CONFIG] = nil
@@ -3498,6 +3502,10 @@ do
     advance(61000)
     advance(1000)
     check(S.status.ok and S.status.rebuilt and not R.on and FS[a] == keepA and FS[b] == keepB, "設定檔不見、重建預設：補車先停著，不清足跡")
+    FS[S.CONFIG] = '{"schema":1}'
+    advance(61000)
+    advance(61000)
+    check(S.lastText == '{"schema":1}' and S.status.rebuilt and not R.on and FS[a] == keepA and FS[b] == keepB, "把重建的預設重存一次：足跡也不清")
     M.ServerNet.handlers.restore(ME, { revision = S.status.rebuilt.restore })
     advance(1000)
     check(cells > 0 and R.on and T.enabledAt == since and T.count() == cells, "還原後補車接著原本的足跡")

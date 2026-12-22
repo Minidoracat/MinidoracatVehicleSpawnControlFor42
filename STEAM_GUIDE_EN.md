@@ -182,13 +182,14 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [tr][td]respawn/<world name>/[/td][td]The refill record of where players have been (only which blocks were visited and when); do not edit it[/td][/tr]
 [tr][td]state.json[/td][td]Internal state; do not edit it[/td][/tr]
 [tr][td]storage.txt[/td][td]Marks a finished migration, one in the main folder and one in each world's refill folder. Once present, nothing more is taken from the old location. Keep it with the data and never create it yourself[/td][/tr]
+[tr][td]rebuilding.txt[/td][td]Progress marker used while a missing config.json is being recreated; do not edit it[/td][/tr]
 [/table]
 [h3]Config file sync[/h3]
 [list]
 [*] [b]How often[/b]: config.json is checked once a minute and only re-read when its content changed; a valid file is applied and status.json is updated.
 [*] [b]PauseEmpty[/b]: if this server option is on (the default), nothing is checked while no player is online; it waits until someone joins.
 [*] [b]Invalid files[/b]: while running, the server rejects the entire edit and keeps the active settings. If the file is invalid at startup, it is left untouched. The game uses the original distribution from vanilla and installed mods, not your last backup. Check status.json or the Config file tab.
-[*] [b]Deleting the file[/b]: deleting config.json while the server is stopped resets everything to defaults. The next start creates a new default file, and the Config file tab shows a warning; if a usable backup exists, it names the revision you can restore from History. The warning goes away once you change or restore the settings. If refilling was on, it pauses and its records are kept until you restore or change the settings. Exception: if the move from 42.22 has not finished, the mod stops for you to check the files and creates no default file.
+[*] [b]Deleting the file[/b]: deleting config.json while the server is stopped resets everything to defaults. The next start creates a new default file, and the Config file tab shows a warning; if a usable backup exists, it names the revision you can restore from History. The warning goes away once you change or restore the settings. If refilling was on, it pauses and its records are kept until you restore or change the settings, so restore first if you want them back. Exception: if the move from 42.22 has not finished, a config.json in the old location is taken over as usual, and if only the history or backups are left there, the mod stops for you to check the files. Neither creates a default file.
 [*] [b]Avoid simultaneous saves[/b]: the panel checks the file before applying or restoring but does not lock external editors. Wait for the other person to finish before saving.
 [*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), the review marks your view as out of date and the "Current" column switches to the server's new values; only "Overwrite and apply" replaces their changes, and discarding reloads their settings.
 [/list]
