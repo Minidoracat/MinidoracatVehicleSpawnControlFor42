@@ -26,6 +26,7 @@ U.COL = U.theme and U.theme.colors or {
     selected = { r = 1, g = 1, b = 1, a = 0.12 }, errorSurface = { r = 0.3, g = 0.05, b = 0.05, a = 0.5 },
     errorText = { r = 0.9, g = 0.35, b = 0.3, a = 1 },
 }
+U.COL.warning = U.COL.warning or { r = 1, g = 0.55, b = 0.2, a = 1 } -- 框架 rev 18 起才有，值相同
 -- 琥珀底上的文字用深色（淺底 4.5:1），危險操作用 errorText（全面板唯一的紅）
 U.COL.onAccent = { r = 0.1, g = 0.08, b = 0.02, a = 1 }
 

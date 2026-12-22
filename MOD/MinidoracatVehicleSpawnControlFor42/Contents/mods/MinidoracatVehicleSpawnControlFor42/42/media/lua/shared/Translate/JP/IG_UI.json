@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "設定ファイルは同期済み",
     "IGUI_MVSC_SyncOpenInVehicles": "車両タブで開く",
     "IGUI_MVSC_SyncPauseEmptyNote": "誰もオンラインでなく PauseEmpty が有効な場合、誰かが参加するまで確認されません。",
+    "IGUI_MVSC_SyncRebuilt": "設定ファイルが見つからず、初期設定を作成しました",
+    "IGUI_MVSC_SyncRebuiltRestore": "設定ファイルが見つからず、初期設定を作成しました。変更履歴からリビジョン %1 に復元できます",
     "IGUI_MVSC_SyncReload": "状態を更新",
     "IGUI_MVSC_TabHistory": "変更履歴",
     "IGUI_MVSC_TabRespawn": "補充",

@@ -188,6 +188,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [*] [b]How often[/b]: config.json is checked once a minute and only re-read when its content changed; a valid file is applied and status.json is updated.
 [*] [b]PauseEmpty[/b]: if this server option is on (the default), nothing is checked while no player is online; it waits until someone joins.
 [*] [b]Invalid files[/b]: while running, the server rejects the entire edit and keeps the active settings. If the file is invalid at startup, it is left untouched. The game uses the original distribution from vanilla and installed mods, not your last backup. Check status.json or the Config file tab.
+[*] [b]Deleting the file[/b]: deleting config.json while the server is stopped resets everything to defaults. The next start creates a new default file, and the Config file tab shows a warning with the revision you can restore from History. The warning goes away once you change or restore the settings.
 [*] [b]Avoid simultaneous saves[/b]: the panel checks the file before applying or restoring but does not lock external editors. Wait for the other person to finish before saving.
 [*] [b]Editing at the same time[/b]: if someone changes the settings while you are editing in the panel (in the file or from another admin's panel), the review marks your view as out of date and the "Current" column switches to the server's new values; only "Overwrite and apply" replaces their changes, and discarding reloads their settings.
 [/list]

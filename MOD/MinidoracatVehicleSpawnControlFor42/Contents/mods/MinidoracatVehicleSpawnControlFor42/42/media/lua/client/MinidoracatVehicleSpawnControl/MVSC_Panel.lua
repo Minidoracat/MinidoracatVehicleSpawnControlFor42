@@ -240,7 +240,13 @@ function Sync:rebuildLines()
     end
     if f == "all" or f == "warning" then
         for _, w in ipairs(warns) do
-            self.lines:addItem(w, { kind = "warning" }, w)
+            -- 設定檔不見後建了預設：伺服器寫的是英文，這裡換成玩家語言並用警告色
+            local rebuilt = st.rebuilt and w == st.rebuilt.text
+            if rebuilt then
+                w = st.rebuilt.restore and T("SyncRebuiltRestore", tostring(st.rebuilt.restore), nil, nil, nil)
+                    or T("SyncRebuilt", nil, nil, nil, nil)
+            end
+            self.lines:addItem(w, { kind = "warning", token = rebuilt and "warning" or nil }, w)
         end
     end
     if f == "all" or f == "new" then
@@ -297,13 +303,16 @@ function Sync:render()
 
     -- 左卡：狀態標題與目前修訂行
     local x = L.pad
-    if W.icon(self, failed and "close" or "clipboardCheck", x, L.headY + math.floor((math.max(fm, W.ctrlH()) - 20) / 2), 20, failed and "errorText" or "text") then
+    local headKey, headToken, headIcon = "SyncOk", "text", "clipboardCheck"
+    if failed then headKey, headToken, headIcon = "SyncFailed", "errorText", "close"
+    elseif st.rebuilt then headKey, headToken, headIcon = "SyncRebuilt", "warning", "warning" end
+    if W.icon(self, headIcon, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - 20) / 2), 20, headToken) then
         x = x + 26
     end
-    local headText = failed and T("SyncFailed", nil, nil, nil, nil) or T("SyncOk", nil, nil, nil, nil)
+    local headText = T(headKey, nil, nil, nil, nil)
     local headMaxW = math.max(40, L.reloadX - x - 8)
     local headFit = U.fit(headText, headMaxW, UIFont.Medium)
-    U.text(self, headFit, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - fm) / 2), failed and "errorText" or "text", UIFont.Medium)
+    U.text(self, headFit, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - fm) / 2), headToken, UIFont.Medium)
     if overSelf and headFit ~= headText and mx >= L.pad and mx < L.reloadX and my >= L.headY and my < L.headY + math.max(fm, W.ctrlH()) then
         tip = headText
     end
@@ -418,7 +427,7 @@ function Sync.drawLine(list, y, item)
     local h = list.itemheight
     local mid = y + math.floor((h - W.badgeH()) / 2)
     local ty = y + math.floor((h - fh) / 2)
-    local token = d.kind == "error" and "errorText" or "textMuted"
+    local token = d.kind == "error" and "errorText" or d.token or "textMuted"
     local icon = d.kind == "warning" and "warning" or (d.kind == "new" and "tag" or nil)
     local label = d.kind == "error" and T("LineError", nil, nil, nil, nil)
         or (d.kind == "warning" and T("LineWarning", nil, nil, nil, nil) or T("BadgeNew", nil, nil, nil, nil))
@@ -445,7 +454,7 @@ function Sync.drawLine(list, y, item)
             U.text(list, U.fit(d.name, avail, UIFont.Small), tx, ty, "text", UIFont.Small)
         end
     else
-        U.text(list, U.fit(item.text, math.max(20, w - tx - 12), UIFont.Small), tx, ty, "text", UIFont.Small)
+        U.text(list, U.fit(item.text, math.max(20, w - tx - 12), UIFont.Small), tx, ty, d.token or "text", UIFont.Small)
     end
     U.fill(list, 4, y + h - 1, math.max(0, w - 8), 1, { r = 1, g = 1, b = 1, a = 0.05 }, "rect")
     return y + h
@@ -1063,6 +1072,7 @@ function P:prerender()
         if not bad then src, at = C.revisionOrigin() end
         text = T(bad and "BarFileError" or "BarSynced", tostring(C.data.revision), U.sourceLabel(src), U.ago(at), nil)
         token, icon = bad and "errorText" or "textMuted", bad and "close" or "clipboardCheck"
+        if not bad and st.rebuilt then text, token, icon = T("SyncRebuilt", nil, nil, nil, nil), "warning", "warning" end
     end
     local x = 18
     if W.icon(self, icon, x, by + math.floor((self.barH - 16) / 2), 16, token) then x = x + 24 end

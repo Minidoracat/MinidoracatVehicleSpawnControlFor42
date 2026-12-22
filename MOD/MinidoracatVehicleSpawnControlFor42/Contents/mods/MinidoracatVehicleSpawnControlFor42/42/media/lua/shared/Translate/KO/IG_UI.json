@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "설정 파일 동기화됨",
     "IGUI_MVSC_SyncOpenInVehicles": "차량 탭에서 열기",
     "IGUI_MVSC_SyncPauseEmptyNote": "접속자가 없고 PauseEmpty가 켜져 있으면 누군가 접속할 때까지 확인하지 않습니다.",
+    "IGUI_MVSC_SyncRebuilt": "설정 파일이 없어 기본 설정을 만들었습니다",
+    "IGUI_MVSC_SyncRebuiltRestore": "설정 파일이 없어 기본 설정을 만들었습니다. 기록에서 리비전 %1을(를) 복원할 수 있습니다.",
     "IGUI_MVSC_SyncReload": "상태 새로고침",
     "IGUI_MVSC_TabHistory": "기록",
     "IGUI_MVSC_TabRespawn": "차량 보충",

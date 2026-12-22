@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "Fichier de config synchronisé",
     "IGUI_MVSC_SyncOpenInVehicles": "Ouvrir dans Véhicules",
     "IGUI_MVSC_SyncPauseEmptyNote": "Si PauseEmpty est actif sans joueur en ligne, la vérification attend une connexion.",
+    "IGUI_MVSC_SyncRebuilt": "Fichier de config introuvable ; valeurs par défaut créées",
+    "IGUI_MVSC_SyncRebuiltRestore": "Fichier de config introuvable ; valeurs par défaut créées. Vous pouvez restaurer la révision %1 depuis l'Historique.",
     "IGUI_MVSC_SyncReload": "Actualiser l'état",
     "IGUI_MVSC_TabHistory": "Historique",
     "IGUI_MVSC_TabRespawn": "Remplissage",

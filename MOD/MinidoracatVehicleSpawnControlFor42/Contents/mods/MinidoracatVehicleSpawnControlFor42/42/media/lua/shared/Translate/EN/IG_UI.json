@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "Config file is in sync",
     "IGUI_MVSC_SyncOpenInVehicles": "Open in Vehicles",
     "IGUI_MVSC_SyncPauseEmptyNote": "With PauseEmpty on and nobody online, changes wait until someone joins.",
+    "IGUI_MVSC_SyncRebuilt": "Config file was missing; defaults created",
+    "IGUI_MVSC_SyncRebuiltRestore": "Config file was missing; defaults created. You can restore revision %1 from History.",
     "IGUI_MVSC_SyncReload": "Refresh status",
     "IGUI_MVSC_TabHistory": "History",
     "IGUI_MVSC_TabRespawn": "Refill",

@@ -1363,8 +1363,178 @@ do
         check(S.state.revision == 52 and not panelApply(rateJson(60)) and rawget(FS, S.CONFIG) == nil,
             "刪新設定後輪詢與面板都不復活舊檔")
         reboot()
-        check(not S.base and rawget(FS, S.CONFIG) == nil, "有收據後刪新設定：重開不從舊根補")
+        check(not S.base and rawget(FS, S.CONFIG) == nil, "刪新設定又缺最近的備份槽：重開仍停下，不從舊根補")
+
+        -- 設定檔不見就建預設。writer 開檔即截斷，所以中斷點用「開某個檔那一刻的整套檔案」重現
+        local defaultText = M.jsonEncode(M.defaultConfig(), true) .. "\n"
+        local function rebuilt() return S.status and S.status.rebuilt end
+        local function rebuiltWarnings()
+            local n = 0
+            for _, w in ipairs((S.status or {}).warnings or {}) do
+                if w:find("was missing", 1, true) then n = n + 1 end
+            end
+            return n
+        end
+        local function put(files)
+            for p in pairs(FS) do FS[p] = nil end
+            for p, text in pairs(files) do FS[p] = text end
+        end
+        local function crashAt(path)
+            local saved
+            withWriter(function(p, c, a)
+                if p == path and not saved then saved = M.copy(FS) end
+                return realWriter(p, c, a)
+            end, reboot)
+            return saved
+        end
+        FS[lastSlot] = slot
+        local lost = M.copy(FS)
+        reboot()
+        check(S.base and S.state.revision == 53 and FS[S.CONFIG] == defaultText and VehicleZoneDistribution.parkingstall.spawnRate ~= 77
+            and VehicleZoneDistribution.parkingstall.spawnRate ~= 42 and old[S.CONFIG] == rateJson(77) and S.status.ok,
+            "有收據、設定檔不見：建預設照常運作、修訂往上加，不看舊根過時的設定")
+        check(rebuilt() and rebuilt().restore == 52 and rebuiltWarnings() == 1 and S.status.warnings[1] == rebuilt().text
+            and readJson(S.STATUS).rebuilt.restore == 52, "狀態檔警告設定檔不見了，指出可還原第 52 版")
+        local kept = FS[S.HISTORY]
+        reboot()
+        check(S.state.revision == 53 and FS[S.HISTORY] == kept and rebuilt() and rebuilt().restore == 52 and rebuiltWarnings() == 1,
+            "警告跨重開保留，不加修訂")
+        FS[S.CONFIG] = nil
+        reboot()
+        check(S.state.revision == 53 and FS[S.HISTORY] == kept and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52,
+            "再刪一次：不多吃備份槽，仍指向同一版")
+        local back = M.ServerNet.handlers.restore(ME, { revision = 52 })
+        check(back.ok and S.state.revision == 54 and VehicleZoneDistribution.parkingstall.spawnRate == 42 and not rebuilt() and rebuiltWarnings() == 0,
+            "還原指出的那一版：設定回來，警告消失")
+        reboot()
+        check(S.state.revision == 54 and not rebuilt() and VehicleZoneDistribution.parkingstall.spawnRate == 42, "還原後重開不再警告")
+
+        for _, cut in ipairs({ "", string.sub(defaultText, 1, 9), defaultText }) do
+            put(lost)
+            local mid = crashAt(S.CONFIG)
+            mid[S.CONFIG] = cut
+            put(mid)
+            reboot()
+            check(S.base and S.status.ok and S.state.revision == 53 and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52,
+                "建預設寫到一半中斷（" .. #cut .. " 字）：重開接續並保留警告")
+            FS[S.CONFIG] = ""
+            reboot()
+            check(S.base and not S.status.ok and FS[S.CONFIG] == "", "接續完成後才變成空檔：不覆蓋")
+        end
+        put(lost)
+        local mid = crashAt(S.HISTORY)
+        put(mid)
+        reboot()
+        check(S.base and S.status.ok and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 52,
+            "寫完設定、還沒寫紀錄就中斷：重開仍有警告並指向第 52 版")
+        put(lost)
+        mid = crashAt(S.CONFIG)
+        for _, own in ipairs({ '{ "zones": ', rateJson(64) }) do
+            put(mid)
+            FS[S.CONFIG] = own
+            reboot()
+            check(S.base and FS[S.CONFIG] == own and not rebuilt() and S.status.ok == (own == rateJson(64)),
+                "中斷後服主自己放了設定檔：不覆蓋、不當成重建 " .. #own)
+            FS[S.CONFIG] = ""
+            reboot()
+            check(S.base and FS[S.CONFIG] == "" and not S.status.ok, "之後變成空檔也不覆蓋 " .. #own)
+        end
+        for _, bad in ipairs({ "", "{", string.sub(defaultText, 1, 9) }) do
+            put(lost)
+            FS[S.CONFIG] = bad
+            reboot()
+            check(S.base and not S.status.ok and FS[S.CONFIG] == bad and S.state.revision == 52 and not rebuilt(),
+                "設定檔還在但空的或壞的：不是不見，不覆蓋 " .. #bad)
+        end
+        put(lost)
+        withWriter(function(p, c, a)
+            if p == S.STATE then return nil end
+            return realWriter(p, c, a)
+        end, reboot)
+        check(rawget(FS, S.CONFIG) == nil and S.status.ok == false and FS[S.STATE] == lost[S.STATE],
+            "記不下「正在重建」就不建檔，狀態顯示失敗")
+        reboot()
+        check(S.base and S.status.ok and S.state.revision == 53 and rebuilt() and rebuilt().restore == 52, "寫得進去後重開就建好")
+        for _, at in ipairs({ S.STATE, S.CATALOG }) do
+            put(lost)
+            withWriter(function(p, c, a)
+                if p == S.STATE and at == S.STATE and rawget(FS, S.CONFIG) == nil then
+                    local w = realWriter(p, c, a)
+                    FS[S.CONFIG] = rateJson(65)
+                    return w
+                end
+                return realWriter(p, c, a)
+            end, function()
+                if at == S.STATE then return reboot() end
+                withReader(function(p, c)
+                    if p == S.HISTORY then FS[S.CONFIG] = rateJson(65) end
+                    return realReader(p, c)
+                end, reboot)
+            end)
+            check(not S.base and FS[S.CONFIG] == rateJson(65), "重建途中服主放回設定檔：不截斷 " .. at)
+            advance(61000)
+            check(S.base and FS[S.CONFIG] == rateJson(65) and VehicleZoneDistribution.parkingstall.spawnRate == 65 and not rebuilt(),
+                "下輪套用服主放回的設定 " .. at)
+        end
+        put({ [receipt] = "1\n" })
+        reboot()
+        check(S.base and S.state.revision == 1 and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == nil and rebuiltWarnings() == 1,
+            "只剩收據：建預設並警告，沒有可還原的版本就不指版本")
+        reboot()
+        check(S.base and S.state.revision == 1 and rebuilt() and rebuiltWarnings() == 1, "只剩收據重建後再開服：舊根多出的備份不擋下")
+        put(lost)
+        FS[DIR .. "backups/config-3.json"] = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
+        reboot()
+        check(S.base and S.state.revision == 53 and rebuilt() and rebuilt().restore == 51,
+            "最近一份備份現在收不下（區域已成別名）：改指前一版可還原的")
+        put(lost)
+        FS[S.STATE] = nil
+        reboot()
+        check(not S.base and rawget(FS, S.CONFIG) == nil, "設定與 state 都不見但紀錄還在：仍停下")
+        for p in pairs(FS) do FS[p] = nil end
+        old[S.CONFIG] = nil
+        reboot()
+        check(not S.base and next(FS) == nil, "沒有收據、舊根有 state 卻沒有設定：停下，不建預設也不寫收據")
         finish()
+
+        local trace = {}
+        local finishFresh = privateStorage(trace)
+        reboot()
+        check(S.base and S.state.revision == 1 and not rebuilt() and rebuiltWarnings() == 0, "第一次安裝建預設不警告")
+        panelApply(rateJson(50))
+        FS[S.CONFIG] = nil
+        lost = M.copy(FS)
+        for _, left in ipairs({ S.CATALOG, S.STATUS, S.STATE, DIR .. "backups/config-3.json", receipt }) do
+            trace[left] = "{}"
+            put(lost)
+            reboot()
+            check(not S.base and rawget(FS, S.CONFIG) == nil and rawget(FS, receipt) == nil, "沒有收據、舊根還有本 MOD 的檔：停下 " .. left)
+            trace[left] = nil
+        end
+        put(lost)
+        reboot()
+        check(S.base and S.state.revision == 3 and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == 2
+            and rawget(FS, receipt) == nil, "從沒用過舊版的伺服器刪掉設定檔：建預設並指向第 2 版")
+        FS[S.CONFIG] = rateJson(51)
+        advance(61000)
+        check(S.state.revision == 4 and not rebuilt() and rebuiltWarnings() == 0, "手改設定檔後警告消失")
+        panelApply('{"schema":1}')
+        FS[S.CONFIG] = nil
+        reboot()
+        check(S.base and S.state.revision == 5 and FS[S.CONFIG] == defaultText and rebuilt() and rebuilt().restore == nil and rebuiltWarnings() == 1,
+            "不見的那版本來就是預設：警告但不加修訂、不指版本")
+        put({})
+        local encodeOld = M.jsonEncode
+        M.jsonEncode = function(v, pretty)
+            if v == S.cfg and trace[S.CONFIG] == nil then trace[S.CONFIG] = rateJson(69) end
+            return encodeOld(v, pretty)
+        end
+        reboot()
+        M.jsonEncode = encodeOld
+        check(not S.base and rawget(FS, S.CONFIG) == nil, "沒有收據、開檔前舊根才出現設定：不建預設")
+        advance(61000)
+        check(S.base and VehicleZoneDistribution.parkingstall.spawnRate == 69 and rawget(FS, receipt) == "1\n", "下輪接手舊根剛出現的設定")
+        finishFresh()
         local finishClean = privateStorage({})
         reboot()
         check(S.base and S.state.revision == 1 and rawget(FS, S.CONFIG) and rawget(FS, S.HISTORY), "乾淨安裝只在新根建檔")
@@ -2864,6 +3034,12 @@ do
     T.dir = nil
     T.init()
     check(T.dir == dir and T.gen == prior, "已驗證的足跡重開讀新根")
+    local latest = rawget(FS, good)
+    FS[good], T.dir = nil, nil
+    T.init()
+    check(not T.dir and rawget(FS, good) == nil, "已切換後最新一份足跡不見：停補，不退回較舊那份也不從舊根補")
+    FS[good], T.dir = latest, nil
+    T.init()
     local writer = getFileWriter
     getFileWriter = function(path)
         return { write = function() end, close = function() FS[path] = "cut" end }

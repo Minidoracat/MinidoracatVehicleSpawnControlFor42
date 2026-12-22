@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "設定檔已同步",
     "IGUI_MVSC_SyncOpenInVehicles": "在車輛頁開啟",
     "IGUI_MVSC_SyncPauseEmptyNote": "伺服器沒人在線而且開了 PauseEmpty 時，要等有人上線才會檢查。",
+    "IGUI_MVSC_SyncRebuilt": "設定檔不見了，已建立預設",
+    "IGUI_MVSC_SyncRebuiltRestore": "設定檔不見了，已建立預設，可從變更紀錄還原第 %1 版",
     "IGUI_MVSC_SyncReload": "重新整理狀態",
     "IGUI_MVSC_TabHistory": "變更紀錄",
     "IGUI_MVSC_TabRespawn": "補車",

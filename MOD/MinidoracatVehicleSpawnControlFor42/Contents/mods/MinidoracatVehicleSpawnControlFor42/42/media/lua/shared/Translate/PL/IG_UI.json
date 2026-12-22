@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "Plik konfiguracji zsynchronizowany",
     "IGUI_MVSC_SyncOpenInVehicles": "Otwórz w Pojazdach",
     "IGUI_MVSC_SyncPauseEmptyNote": "Gdy PauseEmpty jest włączone i nikt nie gra, sprawdzenie nastąpi po dołączeniu gracza.",
+    "IGUI_MVSC_SyncRebuilt": "Brakowało pliku konfiguracji; utworzono domyślny",
+    "IGUI_MVSC_SyncRebuiltRestore": "Brakowało pliku konfiguracji; utworzono domyślny. Rewizję %1 można przywrócić w Historii.",
     "IGUI_MVSC_SyncReload": "Odśwież stan",
     "IGUI_MVSC_TabHistory": "Historia",
     "IGUI_MVSC_TabRespawn": "Uzupełnianie",

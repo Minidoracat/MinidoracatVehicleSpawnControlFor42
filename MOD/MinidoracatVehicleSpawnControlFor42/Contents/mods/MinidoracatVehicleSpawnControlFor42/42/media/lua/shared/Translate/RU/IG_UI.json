@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "Файл настроек синхронизирован",
     "IGUI_MVSC_SyncOpenInVehicles": "Открыть в Транспорте",
     "IGUI_MVSC_SyncPauseEmptyNote": "Если включён PauseEmpty и никого нет в сети, проверка начнётся после входа игрока.",
+    "IGUI_MVSC_SyncRebuilt": "Файл настроек пропал; создан файл по умолчанию",
+    "IGUI_MVSC_SyncRebuiltRestore": "Файл настроек пропал; создан файл по умолчанию. Ревизию %1 можно восстановить на вкладке «История».",
     "IGUI_MVSC_SyncReload": "Обновить статус",
     "IGUI_MVSC_TabHistory": "История",
     "IGUI_MVSC_TabRespawn": "Пополнение",

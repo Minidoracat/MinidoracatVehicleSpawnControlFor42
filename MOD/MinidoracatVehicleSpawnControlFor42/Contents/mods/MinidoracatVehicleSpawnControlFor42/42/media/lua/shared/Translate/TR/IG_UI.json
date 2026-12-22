@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "Yapılandırma dosyası eşitlendi",
     "IGUI_MVSC_SyncOpenInVehicles": "Araçlarda aç",
     "IGUI_MVSC_SyncPauseEmptyNote": "PauseEmpty açıksa ve kimse çevrimiçi değilse biri katılana kadar kontrol edilmez.",
+    "IGUI_MVSC_SyncRebuilt": "Yapılandırma dosyası yoktu; varsayılan oluşturuldu",
+    "IGUI_MVSC_SyncRebuiltRestore": "Yapılandırma dosyası yoktu; varsayılan oluşturuldu. %1 numaralı revizyonu Geçmiş sekmesinden geri yükleyebilirsiniz.",
     "IGUI_MVSC_SyncReload": "Durumu yenile",
     "IGUI_MVSC_TabHistory": "Geçmiş",
     "IGUI_MVSC_TabRespawn": "Doldurma",

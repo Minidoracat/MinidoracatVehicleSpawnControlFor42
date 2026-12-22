@@ -205,7 +205,7 @@ function T.init()
     local world = tostring(getWorld():getWorld() or "world")
     local dir = "MinidoracatVehicleSpawnControl/respawn/" .. string.gsub(world, "[^%w%-_]", "_") .. "/"
     local paths = { dir .. "tracker-a.txt", dir .. "tracker-b.txt" }
-    local files, fromOld = S.readGroup(dir, paths)
+    local files, fromOld = S.readGroup(dir, paths, false)
     if not files then return end
     local best, file
     for _, path in ipairs(paths) do

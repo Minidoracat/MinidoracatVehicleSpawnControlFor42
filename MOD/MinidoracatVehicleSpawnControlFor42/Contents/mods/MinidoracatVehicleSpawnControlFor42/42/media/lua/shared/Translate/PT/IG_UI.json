@@ -254,6 +254,8 @@
     "IGUI_MVSC_SyncOk": "O arquivo de configuração está sincronizado",
     "IGUI_MVSC_SyncOpenInVehicles": "Abrir em Veículos",
     "IGUI_MVSC_SyncPauseEmptyNote": "Com PauseEmpty ativo e ninguém online, a verificação aguarda alguém entrar.",
+    "IGUI_MVSC_SyncRebuilt": "Faltava o arquivo de configuração; foi criado um padrão",
+    "IGUI_MVSC_SyncRebuiltRestore": "Faltava o arquivo de configuração; foi criado um padrão. Pode restaurar a revisão %1 no Histórico.",
     "IGUI_MVSC_SyncReload": "Atualizar status",
     "IGUI_MVSC_TabHistory": "Histórico",
     "IGUI_MVSC_TabRespawn": "Reposição",
