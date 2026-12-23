@@ -164,11 +164,11 @@ end
 -- 沒有收據時逐路徑新根優先、舊根補缺：0.5.2 在 42.23 照樣把部分檔寫進新根，同名的舊根檔再也讀不到
 -- （ModStorage.java:217-232），只能接手疊層再由呼叫端整組驗證。第二個回傳值是要從舊根補的路徑。
 -- backups 只給主設定，值是備份檔的路徑集合：有收據就是早已整組搬完，舊根的檔一律過時、不讀；新根缺哪個檔由呼叫端判斷
--- （第三個回傳值為真）。讀不到的備份當成空檔回傳（還原不了，但不是沒有檔案）；還沒搬完時照停，舊根那份可能是好的。
+-- （第三個回傳值為真）。讀不到的備份當成空檔回傳（還原不了，但不是沒有檔案），另列在第四個回傳值；還沒搬完時照停，舊根那份可能是好的。
 -- 足跡不帶：少一份時看不出較新的代數去了哪，沿用較舊那份可能重複補車，只能停下。
 -- 失敗回 nil、原因、檔案、是不是舊根那份（給 S.loadProblem）。
 function S.readGroup(dir, paths, backups)
-    local files, fromOld, shadowed, hasCurrent, legacy = {}, {}, {}, false, false
+    local files, fromOld, shadowed, unread, hasCurrent, legacy = {}, {}, {}, {}, false, false
     local storage = getModStorage()
     if not storage then return nil end
     for _, path in ipairs(paths) do
@@ -210,6 +210,7 @@ function S.readGroup(dir, paths, backups)
                 print(M.LOG .. "cannot verify " .. path)
                 if moved then return nil, "changed", path end
                 if adopt or not (backups and backups[path]) then return nil, "unreadable", path, fromOld[path] end
+                unread[path] = true
             end
             files[path] = text or ""
         end
@@ -221,7 +222,7 @@ function S.readGroup(dir, paths, backups)
             return nil, "changed", path
         end
     end
-    return files, adopt and fromOld or nil, settled
+    return files, adopt and fromOld or nil, settled, unread
 end
 
 -- 只在整組驗證後呼叫，只補新根缺的檔。失敗留下兩邊現場供核對，絕不刪檔或改舊根；重開會從缺的檔續傳。
@@ -895,8 +896,9 @@ local function configChanged(text)
     return changed
 end
 
--- rebuild＝以前有設定、現在檔案不見了（不是第一次安裝）：建預設但要警告
-local function applyBoot(text, previous, rebuild)
+-- rebuild＝以前有設定、現在檔案不見了（不是第一次安裝）：建預設但要警告。
+-- keep＝重建多記一版就會輪掉的那份備份，沒有別份能代替它（loadFiles）
+local function applyBoot(text, previous, rebuild, keep)
     local bootError
     local defaultText = M.jsonEncode(S.cfg, true) .. "\n"
     local whole = normalizeText(defaultText)
@@ -912,6 +914,16 @@ local function applyBoot(text, previous, rebuild)
         resume = mark == pendingMark()
     end
     rebuild = rebuild or resume
+    -- 服主唯一的退路，不重建。重建過又刪一次時不加修訂，蓋不到它
+    if rebuild and keep and not last.rebuilt then
+        print(M.LOG .. S.CONFIG .. " is missing and rebuilding it would overwrite " .. keep.path .. ", the only backup left")
+        if keep.unread then stop("unreadable", keep.path, nil, "config.json is missing, and this is the only backup left")
+        else
+            stop("missing", S.CONFIG, nil, string.sub(keep.path, #DIR + 1) .. " is the only good backup left; copy it to config.json"
+                .. (keep.ready and "" or " and correct the errors shown afterwards"))
+        end
+        return false
+    end
     if text == nil or (rebuild and text ~= whole) then
         if not resume and configChanged(text) then return false end
         if rebuild then
@@ -981,10 +993,10 @@ paths[#paths + 1] = S.STATE
 paths[#paths + 1] = S.CONFIG
 
 local function loadFiles(scripts)
-    local files, fromOld, settled, oldFile = S.readGroup(DIR, paths, backups)
+    local files, fromOld, settled, unread = S.readGroup(DIR, paths, backups)
     if not files then
-        local code, path = fromOld, settled -- 失敗時的回傳值，見 readGroup
-        return code and stop(code, path, oldFile, nil)
+        local code, path, old = fromOld, settled, unread -- 失敗時的回傳值，見 readGroup
+        return code and stop(code, path, old, nil)
     end
     local state = loadState(files[S.STATE])
     local history, start = loadHistory(files[S.HISTORY])
@@ -1013,20 +1025,30 @@ local function loadFiles(scripts)
         end
     end
     local ctx = { zones = bootBase.zones, aliasOf = bootBase.aliasOf, scripts = scripts }
-    local last, previous, newest = history[#history], nil, nil
-    if start > 1 then print(M.LOG .. "history.json restarts at revision " .. history[start].revision .. "; older entries cannot be restored") end
+    local last, previous = history[#history], nil
+    if start > 1 then
+        print(M.LOG .. "history.json restarts at revision " .. history[start].revision .. "; older entries cannot be restored")
+        -- 紀錄在新根而槽只剩舊根那份：分不出是哪一段寫的，不搬，原檔留在舊根
+        for path in pairs(fromOld and not fromOld[S.HISTORY] and backups or {}) do
+            if fromOld[path] then files[path], fromOld[path] = nil, nil end
+        end
+    end
+    -- 下一版會寫的槽，和其他槽裡最好的那份比：2＝現在就能用、1＝合格式但要改過才能用。讀不到的可能是好的，要保住但不能當成退路
+    local nextSlot, keep, others = (state.revision + 1) % S.BACKUP_SLOTS + 1, nil, 0
     lost = {}
     for i, e in ipairs(history) do
         if i < start then
             lost[e] = true
         elseif e.slot and state.revision - e.revision < S.BACKUP_SLOTS then
             local path = paths[e.slot]
-            -- 倒退過、紀錄在新根而這個槽只剩舊根那份：分不出是哪一段寫的，不搬，原檔留在舊根
-            if start > 1 and fromOld and fromOld[path] and not fromOld[S.HISTORY] then files[path], fromOld[path] = nil, nil end
             local cfg, good = checkBackup(files[path], ctx)
-            if good then
-                newest = e.revision
-            else
+            local worth = (cfg or unread[path]) and 2 or good and 1 or 0
+            if e.slot == nextSlot then
+                keep = { path = path, worth = worth, ready = cfg ~= nil, unread = unread[path] }
+            elseif not unread[path] then
+                others = math.max(others, worth)
+            end
+            if not good then
                 print(M.LOG .. "missing or damaged backup: " .. path)
                 -- 兩根都有、要用的新根那份卻壞了，多半是上次搬到一半的殘檔：寫了收據就再也不讀舊根那份好的，先停下
                 if files[path] and fromOld and not fromOld[path] and existsOld(path) ~= false then return stop("damaged", path, nil, nil) end
@@ -1035,12 +1057,7 @@ local function loadFiles(scripts)
             if e == last and e.revision == state.revision then previous = cfg end
         end
     end
-    -- 重建預設多記一版就輪掉一個備份槽；輪到的是最後一份好備份時不重建，那份是服主唯一的退路
-    if rebuild and newest and not last.rebuilt and state.revision + 1 - newest >= S.BACKUP_SLOTS then
-        local keep = string.sub(paths[newest % S.BACKUP_SLOTS + 1], #DIR + 1)
-        print(M.LOG .. S.CONFIG .. " is missing and " .. keep .. " is the only good backup left; copy it to config.json")
-        return stop("missing", S.CONFIG, nil, keep .. " is the only good backup left; copy it to config.json")
-    end
+    if keep and keep.worth <= others then keep = nil end
     if fromOld then
         -- 不論在哪一根都要驗：上次轉存中斷留在新根的殘檔，不能被收據蓋章。兩根都沒有設定（首建失敗只留 state）由開服建預設。
         if files[S.CONFIG] then
@@ -1065,7 +1082,7 @@ local function loadFiles(scripts)
         if not copied then return stop(code, path, nil, nil) end
     end
     metadata[S.STATE], metadata[S.HISTORY], S.historyUnsaved = files[S.STATE], files[S.HISTORY], false
-    return state, history, files[S.CONFIG], previous, rebuild
+    return state, history, files[S.CONFIG], previous, rebuild, keep
 end
 
 function S.init()
@@ -1089,7 +1106,7 @@ function S.init()
     local scripts = {}
     for full in pairs(catalog) do scripts[full] = true end
     -- 拍快照、列舉車款期間服主可能剛部署檔案；讀不到既有檔不等於沒有檔案。
-    local state, history, text, previous, rebuild = loadFiles(scripts)
+    local state, history, text, previous, rebuild, keep = loadFiles(scripts)
     if not state then
         print(M.LOG .. "storage not verified; check config, state, history and backups before restarting; will retry on next poll")
         return
@@ -1101,7 +1118,7 @@ function S.init()
     S.cfg, S.fallback = M.defaultConfig(), true
     S.lastText = nil
     S.base = bootBase
-    local ok, err = pcall(applyBoot, text, previous, rebuild)
+    local ok, err = pcall(applyBoot, text, previous, rebuild, keep)
     if not ok or err == false then
         S.base = nil
         S.lastText = nil
@@ -1120,6 +1137,7 @@ function S.poll()
     if (S.status.unreadable == true) ~= (text == nil) then
         S.status.unreadable = text == nil or nil
         S.saveStatus()
+        notify(S.status.ok, "file", S.status.errors) -- 開著的面板要馬上看到
     end
     if text == nil then return end
     if pendingRestore then

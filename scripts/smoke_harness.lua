@@ -2075,6 +2075,23 @@ do
         reboot()
         check(S.base and rate() == 42 and seen(2).slot and seen(1).slot == nil and rawget(FS, slotOf(1)) == nil and legacy[slotOf(1)] == full[slotOf(1)],
             "紀錄倒退過、那個槽只剩舊資料夾那份：分不出是哪一版的，不拿來還原")
+        check(rawget(FS, slotOf(9)) == nil and legacy[slotOf(9)] == full[slotOf(9)], "倒退之前那幾版的槽也不搬進新資料夾")
+        for k in pairs(legacy) do legacy[k] = nil end
+        for k, v in pairs(full) do legacy[k] = v end
+        legacy[S.CONFIG] = '{"schema":'
+        put({})
+        reboot()
+        check(not S.base and next(FS) == nil and problem().code == "damaged" and problem().file == "config.json" and problem().old
+            and string.find(problem().detail or "", "^line 1:"), "舊資料夾的設定檔壞：先不搬，指出是舊資料夾那份與錯在哪一行")
+        legacy[S.CONFIG], legacy[S.STATUS] = full[S.CONFIG], '{"ok":true,"recoveryPending":true}'
+        reboot()
+        check(not S.base and problem().code == "damaged" and problem().file == "status.json" and problem().old, "舊資料夾有待復原的設定檔：先不搬，指出狀態檔")
+        legacy[S.STATUS] = nil
+        withWriter(function(q, c, a)
+            if q == slotOf(7) then return nil end
+            return realWriter(q, c, a)
+        end, reboot)
+        check(not S.base and problem().code == "migrate" and problem().file == "backups/config-8.json", "搬檔案時寫不進去：指出沒搬成功的檔")
         finishMove()
 
         -- 設定檔不見又缺備份
@@ -2100,6 +2117,52 @@ do
         FS[S.CONFIG] = FS[slotOf(3)]
         advance(61000)
         check(S.base and rate() == 3, "拿那份備份補回設定檔：下一次重試就恢復")
+        -- 會被重建蓋掉的那一槽讀不到：可能就是最後一份好的，不能當成沒有
+        local function only(revs, files)
+            put(full)
+            FS[S.CONFIG] = nil
+            for i = 3, 12 do FS[slotOf(i)] = revs[i] end
+            for q, text in pairs(files or {}) do FS[q] = text end
+            return M.copy(FS)
+        end
+        local kept = only({ [3] = full[slotOf(3)] })
+        hiding(slotOf(3), reboot)
+        check(not S.base and same(kept) and problem().code == "unreadable" and problem().file == "backups/config-4.json",
+            "只剩一份備份而且讀不到：重建會蓋掉它，停下並指出來")
+        only({ [3] = full[slotOf(3)], [4] = full[slotOf(4)] })
+        hiding(slotOf(3), reboot)
+        check(S.base and S.state.revision == 13 and S.status.rebuilt and S.status.rebuilt.restore == 4, "還有別份好備份：讀不到的那一槽照常輪替")
+        kept = only({ [3] = full[slotOf(3)], [4] = full[slotOf(4)] })
+        hiding(slotOf(4), reboot)
+        check(not S.base and same(kept) and problem().file == "config.json" and string.find(problem().detail or "", "backups/config-4.json", 1, true),
+            "另一份備份讀不到：不能當成退路，保住讀得到的那份")
+        -- 備份的區域現在是別名：還原得改檔，比不上能直接用的那份
+        local aliased = '{"schema":1,"zones":{"luxurydealership":{"spawnRate":5}}}'
+        kept = only({ [3] = full[slotOf(3)], [4] = aliased })
+        reboot()
+        check(not S.base and same(kept) and string.find(problem().detail or "", "backups/config-4.json", 1, true)
+            and not string.find(problem().detail, "correct", 1, true), "另一份備份要改過才能用：保留能直接用的那份")
+        kept = only({ [3] = aliased })
+        reboot()
+        check(not S.base and same(kept) and string.find(problem().detail or "", "correct", 1, true), "只剩要改過才能用的備份：也不蓋掉，提示要先修正")
+        only({ [3] = aliased, [4] = full[slotOf(4)] })
+        reboot()
+        check(S.base and S.status.rebuilt and S.status.rebuilt.restore == 4, "還有能直接用的備份：照常重建")
+        -- 上次重建寫到一半中斷，重開接續時也一樣
+        local defaultText = M.jsonEncode(M.defaultConfig(), true) .. "\n"
+        for _, cut in ipairs({ "", string.sub(defaultText, 1, 9), defaultText }) do
+            kept = only({ [3] = full[slotOf(3)] }, { [S.CONFIG] = cut, [DIR .. "rebuilding.txt"] = "12\n" })
+            reboot()
+            check(not S.base and same(kept) and string.find(problem().detail or "", "backups/config-4.json", 1, true),
+                "接續上次沒寫完的重建（" .. #cut .. " 字）：只剩一份好備份時停下，不蓋掉它")
+        end
+        kept = only({ [4] = full[slotOf(4)] }, { [S.CONFIG] = defaultText, [DIR .. "rebuilding.txt"] = "12\n",
+            [S.STATE] = string.gsub(full[S.STATE], '"revision":%s*12', '"revision": 13') })
+        reboot()
+        check(not S.base and same(kept) and string.find(problem().detail or "", "backups/config-5.json", 1, true), "重建只差紀錄沒寫成就中斷：再加一版會蓋掉的那份也保住")
+        kept = only({ [12] = full[slotOf(12)] }, { [S.CONFIG] = "", [DIR .. "rebuilding.txt"] = "12\n" })
+        hiding(DIR .. "rebuilding.txt", reboot)
+        check(not S.base and same(kept) and problem().code == "unreadable" and problem().file == "rebuilding.txt", "重建的進度記號讀不到：指出是哪一個檔")
         put(full)
         FS[S.CONFIG] = nil
         for i = 5, 12 do FS[slotOf(i)] = nil end
@@ -2119,6 +2182,7 @@ do
             { S.HISTORY, "", "damaged", "history.json" }, { S.STATE, "{", "damaged", "state.json" },
             { S.HISTORY, '[{"revision":0,"at":1,"source":"boot","user":""}]', "damaged", "history.json" },
             { S.STATE, nil, "missing", "state.json" }, { S.HISTORY, nil, "missing", "history.json" }, { S.STATE, full[S.STATE], "unreadable", "state.json" },
+            { RECEIPT, "2", "damaged", "storage.txt" },
         }) do
             put(full)
             FS[case[1]] = case[2]
@@ -2173,6 +2237,8 @@ do
         FS[S.CONFIG] = nil
         advance(61000)
         check(S.status.unreadable and S.status.ok and rate() == 12 and rawget(FS, S.CONFIG) == nil, "執行中設定檔不見：同樣看得到，不自己補檔")
+        local _, err = M.jsonDecode('{\n"a": 1\n"b": 2\n}')
+        check(string.find(err, "^line [23]:") and not string.find(err, "\n", 1, true), "JSON 錯誤只有一行：面板單行顯示不會溢出")
     end)()
 
     -- 還原進入前的完整環境
@@ -2515,6 +2581,33 @@ do
     check(results[#results].reason == "backup" and Cl.data.revision == rev and h[#h - 1].revision == rev - 1 and h[#h - 1].lost and not h[#h - 1].slot
         and Cl.applying == nil, "還原時備份才不見：面板那一版立刻改成少了還原點")
     FS[slot] = kept
+    -- 開著面板時設定檔不見、又放回同一份：不必重新整理就看得到，草稿不動
+    local shown = 0
+    local function listen(ev) if ev == "status" then shown = shown + 1 end end
+    Cl.on(listen)
+    Cl.setWeight("parkingstall", "Base.CarNormal", 66)
+    local text = FS[S.CONFIG]
+    for _ = 1, 2 do
+        FS[S.CONFIG] = nil
+        advance(61000)
+        check(Cl.data.status.unreadable and Cl.data.status.ok and shown % 2 == 1, "設定檔不見：開著的面板馬上知道")
+        FS[S.CONFIG] = text
+        advance(61000)
+        check(not Cl.data.status.unreadable and Cl.data.status.ok and shown % 2 == 0 and Cl.data.revision == rev, "放回同一份：開著的面板馬上恢復")
+    end
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66 and not Cl.stale and not Cl.loading, "這兩個通知不動草稿、不重抓資料")
+    Cl.discard()
+    FS[S.CONFIG] = "{ broken"
+    advance(61000)
+    FS[S.CONFIG] = nil
+    advance(61000)
+    check(Cl.data.status.unreadable and not Cl.data.status.ok and #Cl.data.status.errors > 0, "壞檔又不見：拒收的錯誤還在，另外標讀不到")
+    FS[S.CONFIG] = text
+    advance(61000)
+    check(Cl.data.status.ok and not Cl.data.status.unreadable, "放回好檔：兩個標記都消失")
+    Cl.off(listen)
+    Cl.request()
+    rev = S.state.revision
     Cl.data.status.fallback = true
     Cl.handlers.changed({ ok = false, source = "file", errors = { "line 1" } })
     check(Cl.data.status.fallback and Cl.data.status.errors[1] == "line 1", "沒有設定生效時又收到壞檔通知：標記留著")

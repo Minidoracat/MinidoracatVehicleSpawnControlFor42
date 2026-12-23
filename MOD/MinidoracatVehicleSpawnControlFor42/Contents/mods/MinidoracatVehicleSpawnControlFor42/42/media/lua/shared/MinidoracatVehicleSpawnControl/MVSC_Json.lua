@@ -123,7 +123,8 @@ local function lineOf(s, pos)
 end
 
 local function decodeError(s, pos, msg)
-    return nil, "line " .. lineOf(s, pos) .. ": " .. msg .. " near '" .. string.sub(s, pos, pos + 12) .. "'"
+    local near = string.gsub(string.sub(s, pos, pos + 12), "%s+", " ") -- 面板單行顯示，不能帶換行
+    return nil, "line " .. lineOf(s, pos) .. ": " .. msg .. " near '" .. near .. "'"
 end
 
 local function skipSpace(s, pos)

@@ -223,7 +223,8 @@ end
 -- 這時 getOnlinePlayers 會 NPE（GameServer.java:3585）；也沒有人在線，直接略過。
 S.notify = function(ok, source, errors)
     if source == "boot" then return end
-    local args = { ok = ok, source = source, revision = S.state and S.state.revision or 0, errors = errors }
+    local args = { ok = ok, source = source, revision = S.state and S.state.revision or 0, errors = errors,
+        unreadable = S.status.unreadable }
     if not isServer() then
         N.reply(nil, "changed", args)
         return

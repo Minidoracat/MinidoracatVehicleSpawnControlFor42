@@ -28,7 +28,7 @@ end
 local function firstError(st)
     local e = (st.errors or {})[1]
     if e and not string.find(e, ".json", 1, true) then e = "config.json: " .. e end
-    return e
+    return e and string.sub(e, 1, 200) -- 可能帶著設定檔裡的長名稱，底部列每幀都要量寬
 end
 
 -- ---------------------------------------------------------------- 設定檔同步
@@ -524,10 +524,10 @@ function Hist:backupSlots()
     return 10
 end
 
--- 目前這版的紀錄。修訂倒退過會有同號的舊紀錄，只有清單最後一筆才可能是
+-- 目前生效那版的紀錄。修訂倒退過會有同號的舊紀錄，只有清單最後一筆才可能是；還沒有設定生效時都不是
 function Hist:isActive(e)
     local h = C.data and C.data.history or {}
-    return e ~= nil and e == h[#h] and e.revision == C.data.revision
+    return e ~= nil and e == h[#h] and e.revision == C.data.revision and not (C.data.status or {}).fallback
 end
 
 -- 能不能還原由伺服器判斷：不能的那幾筆不帶 slot（S.historyView）
@@ -722,6 +722,7 @@ function Hist:render()
     -- 頂部一行：目前使用修訂＋備份上限與說明
     local fallback = (C.data.status or {}).fallback
     local curText = fallback and T("ConfigFallback", nil, nil, nil, nil) or T("HistoryCurrentRev", tostring(C.data.revision), nil, nil, nil)
+    curText = U.fit(curText, self.width - 60, UIFont.Small)
     local curW = tm:MeasureStringX(UIFont.Small, curText)
     U.text(self, curText, 2, 2, fallback and "errorText" or "text", UIFont.Small)
     local noteText = T("HistoryTopNote", tostring(self:backupSlots()), nil, nil, nil)
@@ -769,7 +770,7 @@ function Hist:render()
     local footText, footToken = T("RestoreNeedsClean", nil, nil, nil, nil), "textMuted"
     if C.hasChanges() then
         footToken = "text"
-    elseif e and not self:isActive(e) and not self:hasBackup(e) then
+    elseif e and not self:hasBackup(e) and (e.lost or not self:isActive(e)) then
         if e.lost then footText, footToken = T("HistoryLost", nil, nil, nil, nil), "text"
         else footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil) end
     end
@@ -798,7 +799,7 @@ function Hist.drawRow(list, y, item)
     -- 第 1 行：修訂 #N ＋ 右上 badge（「目前使用」／「可還原」／「少了還原點」）
     local badgeText, badgeToken = nil, "textMuted"
     if hist and hist:isActive(e) then
-        if not (C.data.status or {}).fallback then badgeText = T("HistoryBadgeCurrent", nil, nil, nil, nil) end
+        badgeText = T("HistoryBadgeCurrent", nil, nil, nil, nil)
     elseif hist and hist:hasBackup(e) then
         badgeText = T("HistoryBadgeRestorable", nil, nil, nil, nil)
     elseif e.lost then
@@ -1003,7 +1004,7 @@ local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "Ap
 function P:onEvent(event, args)
     if event == "loaded" then
         if self.loadError then
-            self.loadError = nil
+            self.loadError, self.flash = nil, nil
             self:layoutViews()
         end
         if self.review then self.review.applyBtn.pressed = false end
@@ -1054,7 +1055,7 @@ function P:onEvent(event, args)
             end
         elseif not args.ok then
             if self.review then self.review:onCancel() end
-            local key = args.status and args.status.recoveryPending and "SaveRecovery" or APPLY_TEXT[args.reason]
+            local key = args.reason ~= "backup" and args.status and args.status.recoveryPending and "SaveRecovery" or APPLY_TEXT[args.reason]
             local msg = args.reason and T(key or "CommandFailed", "config.json", nil, nil, nil)
             W.dialog({ title = T(msg and "Title" or "ApplyFailed", nil, nil, nil, nil), message = msg or "", lines = args.errors, cancel = false })
         else

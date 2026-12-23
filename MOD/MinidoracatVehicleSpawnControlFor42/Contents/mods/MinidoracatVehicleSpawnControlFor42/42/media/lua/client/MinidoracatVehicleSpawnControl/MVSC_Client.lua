@@ -237,8 +237,11 @@ C.handlers = {
         elseif not args.ok and args.source == "file" then
             -- 通知只帶錯誤；警告（含「設定檔不見了」）還在，重新整理前先留著
             local st = C.data.status or {}
-            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {},
+            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {}, unreadable = args.unreadable,
                 warnings = st.warnings, rebuilt = st.rebuilt, fallback = st.fallback, newVehicles = st.newVehicles }
+            emit("status", args)
+        elseif C.data.status and C.data.status.unreadable ~= args.unreadable then
+            C.data.status.unreadable = args.unreadable -- 設定檔不見或放回來：設定沒變，不必重抓
             emit("status", args)
         end
     end,
