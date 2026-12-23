@@ -61,7 +61,7 @@ end
 
 -- 寫入成功後權限可能已變更，不依賴下一次 hello 才取得該修訂的設定、警告與備份狀態。
 local function revisionData()
-    return { revision = S.state.revision, config = M.toRaw(S.cfg), status = M.copy(S.status or {}), history = M.copy(S.history) }
+    return { revision = S.state.revision, config = M.toRaw(S.cfg), status = M.copy(S.status or {}), history = S.historyView() }
 end
 
 -- 面板需要的全部資料：原始分布、車輛目錄、目前設定、狀態、變更紀錄
@@ -114,11 +114,12 @@ local function applyConfig(player, text, source)
         if accepted then
             return { ok = false, stale = true, cmd = source == "panel" and "apply" or "restore", revision = S.state.revision }
         end
-        reason = accepted == false and "invalidFile" or "save"
+        reason = accepted == false and "invalidFile" or S.status.unreadable and "unreadable" or "save"
         errors = pollErrors or errors -- 重讀時被副檔檢查擋下，回報這次的副檔錯誤
     end
     local failure = { ok = false, revision = S.state.revision, reason = reason }
-    if reason == "save" then
+    if reason == "invalidFile" then failure.errors = S.status.errors end -- 錯在哪一行
+    if reason == "save" or reason == "unreadable" then
         failure.status = M.copy(S.status)
         -- 只有這次被副檔檢查擋下時才回副檔錯誤（同一張表）；先前留下的 storageError 不代表這次失敗的原因
         if S.status.storageError and errors == S.status.errors then failure.reason, failure.errors = nil, errors end
@@ -140,11 +141,10 @@ N.handlers.restore = function(player, args)
     for _, e in ipairs(S.history) do
         if e.revision == rev then entry = e end
     end
-    if not entry or not entry.slot or S.state.revision - rev >= S.BACKUP_SLOTS then
-        return { ok = false, errors = { "backup for revision " .. tostring(rev) .. " is no longer kept" } }
+    local text = entry and S.restoreText(entry)
+    if not text then -- 過期、缺了或壞了：附上最新的紀錄，面板才不會繼續給還原鈕
+        return { ok = false, reason = "backup", revision = S.state.revision, status = M.copy(S.status), history = S.historyView() }
     end
-    local text = S.readBackup(entry.slot)
-    if not text then return { ok = false, errors = { "backup file missing" } } end
     return applyConfig(player, text, "restore")
 end
 
@@ -180,7 +180,12 @@ local function dispatch(command, player, args)
         print(M.LOG .. "denied " .. command .. " from " .. username(player))
         return "denied", { cmd = command, sync = command == "hello" and args.sync or nil }
     end
-    if not (S.base and S.info and S.state and S.cfg) then return nil, nil end
+    if not (S.base and S.info and S.state and S.cfg) then
+        if command == "hello" and S.loadProblem then
+            return "loadFailed", { ok = false, cmd = command, sync = args.sync, problem = S.loadProblem }
+        end
+        return nil, nil
+    end
     if command == "hello" then
         N.handlers.hello(player, args)
         return "sent", nil

@@ -14,6 +14,22 @@ local T = U.T
 local PAD = W.PAD
 local IN = 12
 local CONFIG_FOLDER = "Zomboid/" .. M.STORAGE_ROOT .. "MinidoracatVehicleSpawnControl/"
+local LEGACY_FOLDER = "Zomboid/Lua/MinidoracatVehicleSpawnControl/"
+
+-- config.json 目前有什麼問題（一句話，沒問題回 nil）：開服後還沒有設定生效、讀不到、改壞了被拒收
+local function configProblem(st)
+    if st.fallback then return T("ConfigFallback", nil, nil, nil, nil) end
+    if st.unreadable then return T("FileUnreadable", "config.json", nil, nil, nil) end
+    if st.ok == false then return T("SyncFailed", nil, nil, nil, nil) end
+    return nil
+end
+
+-- 第一條錯誤；JSON 與數值錯誤只寫行號或欄位，補上檔名
+local function firstError(st)
+    local e = (st.errors or {})[1]
+    if e and not string.find(e, ".json", 1, true) then e = "config.json: " .. e end
+    return e
+end
 
 -- ---------------------------------------------------------------- 設定檔同步
 MVSC_SyncView = ISPanel:derive("MVSC_SyncView")
@@ -225,7 +241,9 @@ end
 function Sync:rebuildLines()
     if not C.data then return end
     local st = C.data.status or {}
-    local errs = st.errors or {}
+    local errs = {}
+    if st.unreadable then errs[1] = T("FileUnreadable", "config.json", nil, nil, nil) end
+    for _, e in ipairs(st.errors or {}) do errs[#errs + 1] = e end
     local warns = st.warnings or {}
     local news = st.newVehicles or {}
     self.counts = { all = #errs + #warns + #news, error = #errs, warning = #warns, new = #news }
@@ -303,13 +321,14 @@ function Sync:render()
 
     -- 左卡：狀態標題與目前修訂行
     local x = L.pad
-    local headKey, headToken, headIcon = "SyncOk", "text", "clipboardCheck"
-    if failed then headKey, headToken, headIcon = "SyncFailed", "errorText", "close"
-    elseif st.rebuilt then headKey, headToken, headIcon = "SyncRebuilt", "warning", "warning" end
+    local headText, headToken, headIcon = configProblem(st), "errorText", "close"
+    if not headText then
+        headText = T(st.rebuilt and "SyncRebuilt" or "SyncOk", nil, nil, nil, nil)
+        headToken, headIcon = st.rebuilt and "warning" or "text", st.rebuilt and "warning" or "clipboardCheck"
+    end
     if W.icon(self, headIcon, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - 20) / 2), 20, headToken) then
         x = x + 26
     end
-    local headText = T(headKey, nil, nil, nil, nil)
     local headMaxW = math.max(40, L.reloadX - x - 8)
     local headFit = U.fit(headText, headMaxW, UIFont.Medium)
     U.text(self, headFit, x, L.headY + math.floor((math.max(fm, W.ctrlH()) - fm) / 2), headToken, UIFont.Medium)
@@ -319,7 +338,8 @@ function Sync:render()
 
     local src, at = st.source, st.checkedAt
     if not failed then src, at = C.revisionOrigin() end
-    local detailText = T("SyncCurrentRev", tostring(st.revision or C.data.revision), U.sourceLabel(src), U.ago(at), nil)
+    local detailText = st.fallback and firstError(st)
+        or T("SyncCurrentRev", tostring(st.revision or C.data.revision), U.sourceLabel(src), U.ago(at), nil)
     local detailFit = U.fit(detailText, L.iw, UIFont.Small)
     U.text(self, detailFit, L.pad, L.detailY, "textMuted", UIFont.Small)
     if overSelf and detailFit ~= detailText and mx >= L.pad and mx < L.leftW - L.pad and my >= L.detailY and my < L.detailY + fh then
@@ -504,9 +524,15 @@ function Hist:backupSlots()
     return 10
 end
 
+-- 目前這版的紀錄。修訂倒退過會有同號的舊紀錄，只有清單最後一筆才可能是
+function Hist:isActive(e)
+    local h = C.data and C.data.history or {}
+    return e ~= nil and e == h[#h] and e.revision == C.data.revision
+end
+
+-- 能不能還原由伺服器判斷：不能的那幾筆不帶 slot（S.historyView）
 function Hist:hasBackup(e)
-    return e ~= nil and e.slot ~= nil and C.data ~= nil and e.revision ~= C.data.revision
-        and (C.data.revision - e.revision) < self:backupSlots()
+    return e ~= nil and e.slot ~= nil and not self:isActive(e)
 end
 
 -- 還原之前先處理既有編輯，送出後才改的則保留。
@@ -564,14 +590,14 @@ end
 
 function Hist:refresh()
     if not C.data then return end
-    local prevRev = self:selectedEntry() and self:selectedEntry().revision or nil
+    local prev = self:selectedEntry()
     self.list:clear()
     local h = C.data.history or {}
     local pick = 1
     for i = #h, 1, -1 do
         local e = h[i]
         self.list:addItem(tostring(e.revision), e)
-        if prevRev and e.revision == prevRev then pick = #self.list.items end
+        if prev and e.revision == prev.revision and e.at == prev.at then pick = #self.list.items end
     end
     self.list.selected = #self.list.items > 0 and pick or 0
     self._detailData = nil
@@ -694,9 +720,10 @@ function Hist:render()
     local tip = nil
 
     -- 頂部一行：目前使用修訂＋備份上限與說明
-    local curText = T("HistoryCurrentRev", tostring(C.data.revision), nil, nil, nil)
+    local fallback = (C.data.status or {}).fallback
+    local curText = fallback and T("ConfigFallback", nil, nil, nil, nil) or T("HistoryCurrentRev", tostring(C.data.revision), nil, nil, nil)
     local curW = tm:MeasureStringX(UIFont.Small, curText)
-    U.text(self, curText, 2, 2, "text", UIFont.Small)
+    U.text(self, curText, 2, 2, fallback and "errorText" or "text", UIFont.Small)
     local noteText = T("HistoryTopNote", tostring(self:backupSlots()), nil, nil, nil)
     local noteX = curW + 14
     local noteFit = U.fit(noteText, math.max(40, self.width - noteX - 4), UIFont.Small)
@@ -742,8 +769,9 @@ function Hist:render()
     local footText, footToken = T("RestoreNeedsClean", nil, nil, nil, nil), "textMuted"
     if C.hasChanges() then
         footToken = "text"
-    elseif e and e.revision ~= C.data.revision and not self:hasBackup(e) then
-        footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil)
+    elseif e and not self:isActive(e) and not self:hasBackup(e) then
+        if e.lost then footText, footToken = T("HistoryLost", nil, nil, nil, nil), "text"
+        else footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil) end
     end
     local fx = rx
     if W.icon(self, "warning", fx, L.rFootY + math.floor((fh - 16) / 2), 16, footToken) then fx = fx + 22 end
@@ -767,18 +795,20 @@ function Hist.drawRow(list, y, item)
     local padY = compact and 6 or 7
     local x = 12
 
-    -- 第 1 行：修訂 #N ＋ 右上 badge（「目前使用」／「可還原」）
-    local badgeText = nil
-    if C.data and e.revision == C.data.revision then
-        badgeText = T("HistoryBadgeCurrent", nil, nil, nil, nil)
+    -- 第 1 行：修訂 #N ＋ 右上 badge（「目前使用」／「可還原」／「少了還原點」）
+    local badgeText, badgeToken = nil, "textMuted"
+    if hist and hist:isActive(e) then
+        if not (C.data.status or {}).fallback then badgeText = T("HistoryBadgeCurrent", nil, nil, nil, nil) end
     elseif hist and hist:hasBackup(e) then
         badgeText = T("HistoryBadgeRestorable", nil, nil, nil, nil)
+    elseif e.lost then
+        badgeText, badgeToken = T("HistoryBadgeLost", nil, nil, nil, nil), "warning"
     end
     local rightLimit = w - 10
     if badgeText then
         local bw = tm:MeasureStringX(UIFont.Small, badgeText) + 16
         local bx = w - 10 - bw
-        W.badge(list, badgeText, bx, y + padY + math.floor((fh - W.badgeH()) / 2), "textMuted", nil)
+        W.badge(list, badgeText, bx, y + padY + math.floor((fh - W.badgeH()) / 2), badgeToken, nil)
         rightLimit = bx - 8
     end
     local revText = T("RevisionNum", tostring(e.revision), nil, nil, nil)
@@ -850,6 +880,12 @@ function P:createChildren()
     self.discardBtn = W.button(self, self.width - 16 - 340 - PAD, by, 140, ch, T("Discard", nil, nil, nil, nil), self, P.onDiscard, "secondary", nil)
     self:layoutBar(0)
 
+    -- 載入失敗畫面的按鈕；單人的 C.request() 當場就回呼，要先建好
+    local retry = T("SyncReload", nil, nil, nil, nil)
+    local rw = math.max(140, getTextManager():MeasureStringX(UIFont.Small, retry) + 38)
+    self.retryBtn = W.button(self, math.floor((self.width - rw) / 2), 0, rw, ch, retry, self, P.onRetry, "secondary", "reload")
+    self.retryBtn:setVisible(false)
+
     self.listener = function(event, args) self:onEvent(event, args) end
     C.on(self.listener)
     if C.data then self:onEvent("loaded", nil) end
@@ -858,7 +894,7 @@ end
 
 function P:updateSyncBadge()
     local st = C.data and C.data.status or nil
-    local n = st and (#(st.errors or {}) + #(st.warnings or {}) + #(st.newVehicles or {})) or 0
+    local n = st and (#(st.errors or {}) + #(st.warnings or {}) + #(st.newVehicles or {}) + (st.unreadable and 1 or 0)) or 0
     if self.tabs and self.tabs.items and self.tabs.items[4] then
         self.tabs.items[4].badge = n
     end
@@ -887,9 +923,46 @@ function P:layoutBar(n)
     self._barN = n
 end
 
+-- 一次都沒載入成功時分頁全是空的：收起來，中間只留原因與重新整理鈕
+function P:layoutViews()
+    local ready = self.loadError == nil
+    self.tabs:setVisible(ready)
+    for i, v in ipairs(self.views) do v:setVisible(ready and i == self.tabs.active) end
+    self.retryBtn:setVisible(not ready)
+end
+
 function P:onTab(index)
-    for i, v in ipairs(self.views) do v:setVisible(i == index) end
+    self:layoutViews()
     if index == 2 then self.zoneTab:rebuildTable() end
+end
+
+function P:onRetry()
+    if not C.loading then C.request() end
+end
+
+-- 伺服器停著不動的原因（S.loadProblem 的 code）→ 翻譯鍵，%1 是檔名
+local PROBLEM_TEXT = { damaged = "FileDamaged", unreadable = "FileUnreadable", missing = "FileMissing",
+    changed = "FileChanged", migrate = "FileMigrate" }
+
+function P:showLoadError(text, problem)
+    local small, medium = UIFont.Small, UIFont.Medium
+    local lines, h = {}, 0
+    local function add(s, token, font)
+        for _, ln in ipairs(U.wrap(s, self.width - 120, font)) do
+            lines[#lines + 1] = { text = ln, token = token, font = font, y = h }
+            h = h + U.fontH(font) + 6
+        end
+    end
+    add(text, "text", medium)
+    if problem then
+        if problem.detail then add(tostring(problem.detail), "text", small) end
+        add(T("SyncFolderLabel", nil, nil, nil, nil) .. ": " .. (problem.old and LEGACY_FOLDER or CONFIG_FOLDER), "textMuted", small)
+        add(T("LoadRetry", nil, nil, nil, nil), "textMuted", small)
+    end
+    local top = math.floor((self.height - h - 10 - W.ctrlH()) / 2)
+    self.loadError = { text = text, lines = lines, top = top }
+    self.retryBtn:setY(top + h + 10)
+    self:layoutViews()
 end
 
 function P:showVehicle(full)
@@ -924,11 +997,15 @@ end
 -- 生成到身邊失敗的原因（N.handlers.spawn、R.spawnNear）→ 翻譯鍵；其餘（unknown、rejected）用 SpawnFailed
 local SPAWN_TEXT = { noroom = "SpawnNoRoom", upstairs = "SpawnUpstairs", settling = "SpawnSettling",
     denied = "SpawnDenied", command = "CommandFailed" }
-local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "ApplyTimeout", invalidFile = "ConfigInvalid" }
+local APPLY_TEXT = { save = "SaveFailed", size = "ConfigTooLarge", timeout = "ApplyTimeout", invalidFile = "ConfigInvalid",
+    unreadable = "FileUnreadable", backup = "HistoryLost" }
 
 function P:onEvent(event, args)
     if event == "loaded" then
-        self.loadError = nil
+        if self.loadError then
+            self.loadError = nil
+            self:layoutViews()
+        end
         if self.review then self.review.applyBtn.pressed = false end
         self.vehicleTab:refresh()
         self.zoneTab:refresh()
@@ -955,6 +1032,7 @@ function P:onEvent(event, args)
         self:catchUpReview()
     elseif event == "status" then
         self.syncView:refresh()
+        if args.history then self.historyView:refresh() end
         self:updateSyncBadge()
     elseif event == "stale" then
         -- 確認框的「目前」欄要是伺服器現值：重新載入（保留編輯），載入中確認框停用套用。
@@ -977,7 +1055,7 @@ function P:onEvent(event, args)
         elseif not args.ok then
             if self.review then self.review:onCancel() end
             local key = args.status and args.status.recoveryPending and "SaveRecovery" or APPLY_TEXT[args.reason]
-            local msg = args.reason and T(key or "CommandFailed", nil, nil, nil, nil)
+            local msg = args.reason and T(key or "CommandFailed", "config.json", nil, nil, nil)
             W.dialog({ title = T(msg and "Title" or "ApplyFailed", nil, nil, nil, nil), message = msg or "", lines = args.errors, cancel = false })
         else
             if self.review then self.review:onCancel() end
@@ -985,15 +1063,15 @@ function P:onEvent(event, args)
             self:say(T("Applied", tostring(args.revision), nil, nil, nil), 6000, false)
         end
     elseif event == "denied" or event == "loadFailed" then
-        local key = event == "denied" and "Denied" or "LoadFailed"
+        local problem = args.problem
+        local key = event == "denied" and "Denied" or problem and PROBLEM_TEXT[problem.code] or "LoadFailed"
+        local text = T(key, problem and problem.file, nil, nil, nil)
         if args.cmd ~= "spawn" then
             self.pendingReview = nil
             if self.review then self.review:onCancel() end
-            if not C.data then
-                self.loadError = key
-            end
+            if not C.data then self:showLoadError(text, problem) end
         end
-        self:say(T(key, nil, nil, nil, nil), 8000, true)
+        self:say(text, 8000, true)
     elseif event == "spawnResult" then
         local v = args.ok and C.data and C.data.catalog[args.full]
         if args.ok then self:say(T("SpawnDone", v and v.display or tostring(args.full), nil, nil, nil), 8000, false)
@@ -1054,6 +1132,7 @@ function P:prerender()
     if self._barN ~= n then self:layoutBar(n) end
     self.applyBtn:setUsable(n > 0 and C.data ~= nil and not C.applying and not C.loading and not self.pendingReview)
     self.discardBtn:setUsable((n > 0 or C.stale ~= nil) and not C.applying)
+    self.retryBtn:setUsable(not C.loading)
     -- 底部狀態列：分隔線＋狀態圖示＋文字
     local by = self.height - self.barH
     U.fill(self, 1, by, self.width - 2, 1, { r = 1, g = 1, b = 1, a = 0.08 }, "rect")
@@ -1063,16 +1142,20 @@ function P:prerender()
     if self.flash and getTimestampMs() < self.flashUntil then
         text, token, icon = self.flash, self.flashBad and "errorText" or "text", self.flashBad and "close" or "clipboardCheck"
     elseif C.loading then text, token, icon = T("Loading", nil, nil, nil, nil), "textMuted", "reload"
-    elseif not C.data then text, token, icon = T(self.loadError or "LoadFailed", nil, nil, nil, nil), "errorText", "close"
+    elseif not C.data then text, token, icon = self.loadError and self.loadError.text or T("LoadFailed", nil, nil, nil, nil), "errorText", "close"
     elseif C.stale then text, token, icon = T("StaleNotice", tostring(C.stale), nil, nil, nil), "text", "reload"
     else
         local st = C.data.status or {}
-        local bad = st.ok == false
-        local src, at = st.source, st.checkedAt -- 被拒時描述那次失敗的檢查
-        if not bad then src, at = C.revisionOrigin() end
-        text = T(bad and "BarFileError" or "BarSynced", tostring(C.data.revision), U.sourceLabel(src), U.ago(at), nil)
-        token, icon = bad and "errorText" or "textMuted", bad and "close" or "clipboardCheck"
-        if not bad and st.rebuilt then text, token, icon = T("SyncRebuilt", nil, nil, nil, nil), "warning", "warning" end
+        if configProblem(st) then
+            token, icon = "errorText", "close"
+            if st.fallback or st.unreadable then text = configProblem(st)
+            else text = T("BarFileError", tostring(C.data.revision), U.sourceLabel(st.source), U.ago(st.checkedAt), nil) end -- 描述那次失敗的檢查
+            if st.ok == false and firstError(st) then text = text .. " | " .. firstError(st) end
+        elseif st.rebuilt then text, token, icon = T("SyncRebuilt", nil, nil, nil, nil), "warning", "warning"
+        else
+            local src, at = C.revisionOrigin()
+            text, token, icon = T("BarSynced", tostring(C.data.revision), U.sourceLabel(src), U.ago(at), nil), "textMuted", "clipboardCheck"
+        end
     end
     local x = 18
     if W.icon(self, icon, x, by + math.floor((self.barH - 16) / 2), 16, token) then x = x + 24 end
@@ -1089,12 +1172,17 @@ function P:prerender()
 end
 
 function P:render()
-    if not C.data then
-        local key = C.loading and "Loading" or self.loadError or "LoadFailed"
-        local msg = U.fit(T(key, nil, nil, nil, nil), self.width - 40, UIFont.Medium)
-        U.text(self, msg, math.floor((self.width - getTextManager():MeasureStringX(UIFont.Medium, msg)) / 2),
-            math.floor(self.height / 2), "textMuted", UIFont.Medium)
+    if C.data then return end
+    local tm = getTextManager()
+    if self.loadError then
+        for _, ln in ipairs(self.loadError.lines) do
+            U.text(self, ln.text, math.floor((self.width - tm:MeasureStringX(ln.font, ln.text)) / 2), self.loadError.top + ln.y, ln.token, ln.font)
+        end
+        return
     end
+    local msg = U.fit(T(C.loading and "Loading" or "LoadFailed", nil, nil, nil, nil), self.width - 40, UIFont.Medium)
+    U.text(self, msg, math.floor((self.width - tm:MeasureStringX(UIFont.Medium, msg)) / 2),
+        math.floor(self.height / 2), "textMuted", UIFont.Medium)
 end
 
 function P:close()

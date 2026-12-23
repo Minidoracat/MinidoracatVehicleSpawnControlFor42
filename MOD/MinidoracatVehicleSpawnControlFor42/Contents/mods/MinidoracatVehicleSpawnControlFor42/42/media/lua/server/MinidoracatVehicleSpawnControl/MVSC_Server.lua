@@ -163,9 +163,11 @@ end
 -- 設定與各世界足跡各自成組，不從無法判讀的檔案建預設。
 -- 沒有收據時逐路徑新根優先、舊根補缺：0.5.2 在 42.23 照樣把部分檔寫進新根，同名的舊根檔再也讀不到
 -- （ModStorage.java:217-232），只能接手疊層再由呼叫端整組驗證。第二個回傳值是要從舊根補的路徑。
--- trustReceipt 只給主設定：有收據就是早已整組搬完，舊根的檔一律過時、不讀；新根缺哪個檔由呼叫端判斷（第三個回傳值為真）。
+-- backups 只給主設定，值是備份檔的路徑集合：有收據就是早已整組搬完，舊根的檔一律過時、不讀；新根缺哪個檔由呼叫端判斷
+-- （第三個回傳值為真）。讀不到的備份當成空檔回傳（還原不了，但不是沒有檔案）；還沒搬完時照停，舊根那份可能是好的。
 -- 足跡不帶：少一份時看不出較新的代數去了哪，沿用較舊那份可能重複補車，只能停下。
-function S.readGroup(dir, paths, trustReceipt)
+-- 失敗回 nil、原因、檔案、是不是舊根那份（給 S.loadProblem）。
+function S.readGroup(dir, paths, backups)
     local files, fromOld, shadowed, hasCurrent, legacy = {}, {}, {}, false, false
     local storage = getModStorage()
     if not storage then return nil end
@@ -175,9 +177,9 @@ function S.readGroup(dir, paths, trustReceipt)
         local ok, found = pcall(storage.exists, storage, path)
         if not ok or found ~= (current or old) then
             print(M.LOG .. "cannot locate " .. path .. ": " .. tostring(found))
-            return nil
+            return nil, "unreadable", path
         end
-        if type(current) ~= "boolean" or type(old) ~= "boolean" then return nil end
+        if type(current) ~= "boolean" or type(old) ~= "boolean" then return nil, "unreadable", path end
         if current then hasCurrent = true end
         if old and current then shadowed[#shadowed + 1] = path end
         if old and not current then legacy, fromOld[path] = true, true end
@@ -186,14 +188,14 @@ function S.readGroup(dir, paths, trustReceipt)
     -- 收據只認本次新根。整套資料退回 42.22 後，舊根也可能留有上一次的收據。
     local receipt = dir .. "storage.txt"
     local marked = exists(receipt)
-    local settled = trustReceipt == true and marked == true
+    local settled = backups ~= nil and marked == true
     if settled then
         for path in pairs(fromOld) do files[path] = nil end
         legacy, hasCurrent = false, true
     end
     if type(marked) ~= "boolean" or (marked and (legacy or not hasCurrent or S.readText(receipt) ~= "1")) then
         print(M.LOG .. "incomplete migration: check both Lua/ and " .. M.STORAGE_ROOT .. dir)
-        return nil
+        return nil, marked == true and S.readText(receipt) and "damaged" or "unreadable", receipt
     end
     local adopt = not marked and (legacy or #shadowed > 0)
     if adopt and #shadowed > 0 then
@@ -202,42 +204,46 @@ function S.readGroup(dir, paths, trustReceipt)
     end
     for _, path in ipairs(paths) do
         if files[path] then
-            files[path] = readFile(path)
-            if not files[path] or exists(path) ~= not fromOld[path] then
+            local text = readFile(path)
+            local moved = exists(path) ~= not fromOld[path]
+            if not text or moved then
                 print(M.LOG .. "cannot verify " .. path)
-                return nil
+                if moved then return nil, "changed", path end
+                if adopt or not (backups and backups[path]) then return nil, "unreadable", path, fromOld[path] end
             end
+            files[path] = text or ""
         end
     end
     -- 探測時不存在、讀整組期間才部署的檔：本輪不建預設也不轉存，下輪整組重讀（還會讀舊根時兩根都要看）
     for _, path in ipairs(paths) do
         if not files[path] and (exists(path) ~= false or (not settled and existsOld(path) ~= false)) then
             print(M.LOG .. path .. " appeared while loading")
-            return nil
+            return nil, "changed", path
         end
     end
     return files, adopt and fromOld or nil, settled
 end
 
 -- 只在整組驗證後呼叫，只補新根缺的檔。失敗留下兩邊現場供核對，絕不刪檔或改舊根；重開會從缺的檔續傳。
+-- 失敗回 false、原因、檔案。
 function S.copyLegacy(dir, paths, files, fromOld)
     for _, path in ipairs(paths) do
         local text = files[path]
         if text and fromOld[path] then
             if readFile(path) ~= text or exists(path) ~= false or not writeVerified(path, text .. "\n") then
                 print(M.LOG .. "migration stopped at " .. path .. "; check both folders before restarting")
-                return false
+                return false, "migrate", path
             end
         end
     end
     for _, path in ipairs(paths) do
         if exists(path) ~= (files[path] ~= nil) or (files[path] and S.readText(path) ~= files[path]) then
             print(M.LOG .. "files changed during migration: " .. path)
-            return false
+            return false, "changed", path
         end
     end
     local receipt = dir .. "storage.txt"
-    if exists(receipt) ~= false or not writeVerified(receipt, "1\n") then return false end
+    if exists(receipt) ~= false or not writeVerified(receipt, "1\n") then return false, "migrate", receipt end
     print(M.LOG .. "verified migration to " .. M.STORAGE_ROOT .. dir)
     return true
 end
@@ -465,19 +471,72 @@ function S.readBackup(slot)
     return S.readText(backupPath(n))
 end
 
+-- 還在保留範圍卻還原不了的紀錄（備份缺了、壞了，或紀錄倒退之前的）。只在記憶體：開服時重新判斷，補回檔案就恢復
+local lost = {}
+
+function S.restorePoint(e)
+    return e.slot ~= nil and not lost[e] and S.state.revision - e.revision < S.BACKUP_SLOTS
+end
+
+-- 給面板的變更紀錄（複本，單人模式不能動到要寫進檔案的那張表）：還原不了的不帶 slot，不是單純過期的標 lost。
+-- 倒退之前的修訂號和現在不能比，再看它是不是清單最後幾筆
+function S.historyView()
+    local list = M.copy(S.history)
+    for i, e in ipairs(S.history) do
+        if not S.restorePoint(e) then
+            list[i].slot = nil
+            list[i].lost = S.state.revision - e.revision < S.BACKUP_SLOTS and #list - i < S.BACKUP_SLOTS or nil
+        end
+    end
+    return list
+end
+
+-- 一份備份現在收不收得下、檔案本身好不好。區域別名與車款隨 MOD 增減而變：現況不過才改驗格式與數值，那種不算壞，還原時再列原因。
+-- 先驗現況：NO_ENV 對每個車款、區域都產警告並插入排序，大設定會慢上百倍。
+local NO_ENV = { zones = {}, aliasOf = {}, scripts = {} }
+local function checkBackup(text, ctx)
+    local raw = M.jsonDecode(text)
+    local cfg = M.validate(raw, ctx)
+    return cfg, cfg or M.validate(raw, NO_ENV)
+end
+
+local function currentEnv()
+    return { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts }
+end
+
 -- 設定檔不見時能指給服主還原的那一版：不見之前最近一份現在仍收得下的備份（車輛 MOD 換過後舊備份可能已不合現況）。
 -- 不見的那版本來就等於預設（沒加修訂）時什麼都沒丟，不指版本
 local function restorable(last)
     if last.rebuilt == last.revision then return nil end
     for i = #S.history - 1, 1, -1 do
         local e = S.history[i]
-        if e.slot and e.revision <= last.rebuilt and S.state.revision - e.revision < S.BACKUP_SLOTS then
-            local text = S.readBackup(e.slot)
-            local raw = text and M.jsonDecode(text)
-            if raw and M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts }) then
-                return e.revision
-            end
-        end
+        if e.revision <= last.rebuilt and S.restorePoint(e)
+            and M.validate(M.jsonDecode(S.readBackup(e.slot)), currentEnv()) then return e.revision end
+    end
+    return nil
+end
+
+-- 「設定檔不見、已建預設」的警告；面板靠 text 認出這筆，改寫成玩家語言
+local function rebuiltNote()
+    local last = S.history[#S.history]
+    if not (last and last.rebuilt) then return nil end
+    local restore = restorable(last)
+    return { restore = restore, text = S.CONFIG .. " was missing; created defaults."
+        .. (restore and (" To undo, restore revision " .. restore .. " from History.") or "") }
+end
+
+-- 還原要用的備份內容。缺了或壞了回 nil 並記住，警告指著它時改指下一份好的
+function S.restoreText(e)
+    if not S.restorePoint(e) then return nil end
+    local text = S.readBackup(e.slot)
+    local _, good = checkBackup(text, currentEnv())
+    if good then return text end
+    print(M.LOG .. "missing or damaged backup: " .. backupPath(e.slot))
+    lost[e] = true
+    if S.status.rebuilt then
+        S.status.rebuilt = rebuiltNote()
+        S.status.warnings[1] = S.status.rebuilt.text -- writeStatus 永遠把它放第一筆
+        S.saveStatus()
     end
     return nil
 end
@@ -485,20 +544,15 @@ end
 local function writeStatus(ok, source, errors, warnings)
     local newList = {}
     for full in pairs(S.info.isNew) do newList[#newList + 1] = full end
-    local warns, rebuilt, last = {}, nil, S.history[#S.history]
-    if last and last.rebuilt then
-        local restore = restorable(last)
-        local text = S.CONFIG .. " was missing; created defaults."
-            .. (restore and (" To undo, restore revision " .. restore .. " from History.") or "")
-        warns[1] = text
-        rebuilt = { text = text, restore = restore } -- 面板靠 text 認出這筆警告，改寫成玩家語言
-    end
+    local rebuilt, warns = rebuiltNote(), {}
+    if rebuilt then warns[1] = rebuilt.text end
     for _, w in ipairs(warnings or {}) do warns[#warns + 1] = w end
     if existsOld(S.CONFIG) then
         warns[#warns + 1] = "Legacy config still present. Edit " .. M.STORAGE_ROOT .. S.CONFIG .. " only."
     end
+    -- fallback＝開服後還沒有任何設定套用成功，目前是遊戲原本的分布；執行中才改壞的不算，舊設定還在
     S.status = { ok = ok, source = source, revision = S.state.revision, checkedAt = getTimestampMs(),
-        errors = errors or {}, warnings = warns, rebuilt = rebuilt, newVehicles = M.sortSafe(newList) }
+        errors = errors or {}, warnings = warns, rebuilt = rebuilt, fallback = S.fallback or nil, newVehicles = M.sortSafe(newList) }
     S.saveStatus()
 end
 
@@ -622,7 +676,7 @@ local rejectedText
 
 -- 解析＋驗證＋套用一份設定檔文字。失敗時保留目前生效的設定（也不寫檔）。
 -- opts.write＝驗證通過後才寫入 config.json（面板套用、還原）；opts.user＝操作者（變更紀錄）。
--- 第三個回傳值：寫入失敗 "save"、磁碟已變更 "conflict"、外部檔案被拒收 "invalidFile"。
+-- 第三個回傳值：寫入失敗 "save"、讀不到設定檔 "unreadable"、磁碟已變更 "conflict"、外部檔案被拒收 "invalidFile"。
 function S.applyText(text, source, opts)
     opts = opts or {}
     local raw, perr = M.jsonDecode(text)
@@ -630,7 +684,7 @@ function S.applyText(text, source, opts)
     if raw == nil then
         errors, warnings = { tostring(perr) }, {}
     else
-        cfg, errors, warnings = M.validate(raw, { zones = S.base.zones, aliasOf = S.base.aliasOf, scripts = S.info.scripts })
+        cfg, errors, warnings = M.validate(raw, currentEnv())
     end
     if not cfg then
         for _, e in ipairs(errors) do print(M.LOG .. "config rejected (" .. source .. "): " .. e) end
@@ -675,7 +729,7 @@ function S.applyText(text, source, opts)
         -- 已知有檔卻讀不到時不重建：新檔被刪後 ModStorage 的 reader 會回退到 Lua/ 舊檔（Lua/ModStorage.java:217-233）。
         if prevDisk == nil and (exists(S.CONFIG) ~= false or S.lastText ~= nil) then
             print(M.LOG .. "refused to overwrite unreadable " .. S.CONFIG)
-            return false, { "cannot read " .. S.CONFIG }, "save"
+            return false, { "cannot read " .. S.CONFIG }, "unreadable"
         end
         if prevDisk ~= nil and prevDisk ~= S.lastText then
             print(M.LOG .. "refused to overwrite externally modified " .. S.CONFIG)
@@ -714,7 +768,7 @@ function S.applyText(text, source, opts)
         pendingRestore = nil
         S.lastText = writtenReadBack
     end
-    rejectedText = nil
+    rejectedText, S.fallback = nil, false
     S.cfg = cfg
     if not unchanged then S.state.revision = S.state.revision + 1 end
     if not writeJson(S.STATE, S.state) then -- 開服時 markSeen 可能新增了首次出現的車，沒變更也要存
@@ -755,14 +809,17 @@ end
 -- 種類 → 面板顯示必備的字串欄位（M.changes）
 local CHANGE_KINDS = { policy = {}, respawn = { "p" }, source = { "s" }, vehicle = { "s", "p" }, param = { "z", "p" },
     weight = { "z", "s" }, skin = { "z", "s" } }
+-- 第二個回傳值：最後一段連續遞增從第幾筆開始。0.5.2 時刪過 state.json 會從 1 重新編號（[..14, 1, 2]），
+-- 前後兩段共用備份槽，分不出槽裡是哪一段寫的，所以更早的都不能還原
 local function loadHistory(text)
-    if not text then return {} end
+    if not text then return {}, 1 end
     local list = M.jsonDecode(text)
     if not record(list) or #list == 0 or #list > S.HISTORY_MAX then return nil end
-    local prev = 0
-    for _, e in ipairs(list) do
-        if not record(e) or not natural(e.revision) or e.revision <= prev or not natural(e.at)
+    local prev, start = 0, 1
+    for n, e in ipairs(list) do
+        if not record(e) or not natural(e.revision) or e.revision < 1 or not natural(e.at)
             or type(e.source) ~= "string" or type(e.user) ~= "string" then return nil end
+        if e.revision <= prev then start = n end
         if e.slot == M.JSON_NULL then e.slot = nil end
         if e.slot ~= nil and e.slot ~= e.revision % S.BACKUP_SLOTS + 1 then return nil end
         if e.rebuilt ~= nil and (not natural(e.rebuilt) or e.rebuilt > e.revision) then return nil end
@@ -785,7 +842,7 @@ local function loadHistory(text)
         end
         prev = e.revision
     end
-    return list
+    return list, start
 end
 
 -- 有大寫的區域名（原版 luxuryDealership、middleClass，MOD 的 SemiTankerOnly）引擎永遠查不到：快取以原樣鍵存、
@@ -814,6 +871,14 @@ end
 -- 同一張 VehicleZoneDistribution 只拍一次原始快照：開服套用若途中拋錯重試，不得重拍可能已被改動的 live 表。
 local bootBase, bootBaseDist, interruptedDefault
 
+-- 停著不動的原因，只給有權限的面板看（MVSC_ServerNet）：file 是資料夾裡的檔名，不含伺服器路徑；
+-- old＝Lua/ 那份；detail＝第一條錯誤（沒有就是 nil）
+local function stop(code, path, old, detail)
+    S.loadProblem = { code = code, file = string.sub(path, #DIR + 1), old = old or nil,
+        detail = detail and string.sub(detail, 1, 300) or nil }
+    return nil
+end
+
 -- writer 開檔即截斷且沒有「不存在才建立」：開檔前一刻再探，載入期間才出現或換過的設定交給下一輪整組重讀。
 -- 沒有收據時兩根都探；有收據就不讀舊根，過時的舊設定本來就可能一直在
 local function configChanged(text)
@@ -823,6 +888,7 @@ local function configChanged(text)
     else changed = exists(S.CONFIG) ~= false or (exists(RECEIPT) ~= true and existsOld(S.CONFIG) ~= false) end
     if changed then
         print(M.LOG .. S.CONFIG .. " appeared while loading; will retry on next poll")
+        stop("changed", S.CONFIG, nil, nil)
         -- 出現的不是我們的檔。原本是自己的殘檔（text）時，讀到別的內容才算換過，一時讀不到不算
         if text == nil or now ~= nil then clearPending() end
     end
@@ -840,6 +906,7 @@ local function applyBoot(text, previous, rebuild)
         local mark = readPending()
         if mark == nil then
             print(M.LOG .. "cannot read " .. PENDING .. "; will retry on next poll")
+            stop("unreadable", PENDING, nil, nil)
             return false
         end
         resume = mark == pendingMark()
@@ -904,58 +971,85 @@ local function applyBoot(text, previous, rebuild)
 end
 
 -- 順序也是轉存順序：最後才讓管理員的 config 出現在新根。
-local paths = {}
-for i = 1, S.BACKUP_SLOTS do paths[i] = backupPath(i) end
+local paths, backups = {}, {}
+for i = 1, S.BACKUP_SLOTS do
+    paths[i] = backupPath(i)
+    backups[paths[i]] = true
+end
 paths[#paths + 1] = S.HISTORY
 paths[#paths + 1] = S.STATE
 paths[#paths + 1] = S.CONFIG
 
-local NO_ENV = { zones = {}, aliasOf = {}, scripts = {} }
 local function loadFiles(scripts)
-    local files, fromOld, settled = S.readGroup(DIR, paths, true)
-    if not files then return nil end
-    local state, history = loadState(files[S.STATE]), loadHistory(files[S.HISTORY])
-    if not state or not history then return nil end
+    local files, fromOld, settled, oldFile = S.readGroup(DIR, paths, backups)
+    if not files then
+        local code, path = fromOld, settled -- 失敗時的回傳值，見 readGroup
+        return code and stop(code, path, oldFile, nil)
+    end
+    local state = loadState(files[S.STATE])
+    local history, start = loadHistory(files[S.HISTORY])
+    if not state or not history then
+        local path = state and S.HISTORY or S.STATE
+        local _, err = M.jsonDecode(files[path])
+        return stop("damaged", path, fromOld and fromOld[path], err)
+    end
     local missing = not files[S.CONFIG]
     -- 有紀錄卻沒有設定檔：已搬完或從沒用過舊版才能重建預設；舊根還留著本 MOD 的檔，設定可能還沒搬過來
     if missing and #history > 0 and not settled and (fromOld or existsOld(S.CATALOG) ~= false
         or existsOld(S.STATUS) ~= false or existsOld(RECEIPT) ~= false) then
         print(M.LOG .. S.CONFIG .. " is missing and Lua/ still has files of this mod")
-        return nil
+        return stop("missing", S.CONFIG, nil, nil)
     end
     local rebuild = missing and (#history > 0 or settled)
     if #history > 0 then
-        if not files[S.STATE] then return nil end
+        if not files[S.STATE] then return stop("missing", S.STATE, nil, nil) end
         state.revision = math.max(state.revision, history[#history].revision)
     else
         -- 有收據、第一筆還沒進紀錄就中斷：從下一版接續，不覆寫它的備份槽
         local first = settled and state.revision == 1
-        if state.revision > 0 and not first then return nil end
+        if state.revision > 0 and not first then return stop("missing", S.HISTORY, nil, nil) end
         for i = 1, S.BACKUP_SLOTS do
-            if files[paths[i]] and not (first and i == 1 % S.BACKUP_SLOTS + 1) then return nil end
+            if files[paths[i]] and not (first and i == 1 % S.BACKUP_SLOTS + 1) then return stop("missing", S.HISTORY, nil, nil) end
         end
     end
     local ctx = { zones = bootBase.zones, aliasOf = bootBase.aliasOf, scripts = scripts }
-    local previous
-    for _, e in ipairs(history) do
-        if e.slot and state.revision - e.revision < S.BACKUP_SLOTS then
+    local last, previous, newest = history[#history], nil, nil
+    if start > 1 then print(M.LOG .. "history.json restarts at revision " .. history[start].revision .. "; older entries cannot be restored") end
+    lost = {}
+    for i, e in ipairs(history) do
+        if i < start then
+            lost[e] = true
+        elseif e.slot and state.revision - e.revision < S.BACKUP_SLOTS then
             local path = paths[e.slot]
-            local raw = M.jsonDecode(files[path])
-            local cfg = M.validate(raw, ctx)
-            -- 區域別名與車款隨 MOD 增減而變，不能讓舊槽因此擋下開服：現況不過才改驗格式與數值，合不合現況等還原時再驗（applyText）。
-            -- 先驗現況：NO_ENV 對每個車款、區域都產警告並插入排序，大設定會慢上百倍。
-            if not cfg and not M.validate(raw, NO_ENV) then
+            -- 倒退過、紀錄在新根而這個槽只剩舊根那份：分不出是哪一段寫的，不搬，原檔留在舊根
+            if start > 1 and fromOld and fromOld[path] and not fromOld[S.HISTORY] then files[path], fromOld[path] = nil, nil end
+            local cfg, good = checkBackup(files[path], ctx)
+            if good then
+                newest = e.revision
+            else
                 print(M.LOG .. "missing or damaged backup: " .. path)
-                return nil
+                -- 兩根都有、要用的新根那份卻壞了，多半是上次搬到一半的殘檔：寫了收據就再也不讀舊根那份好的，先停下
+                if files[path] and fromOld and not fromOld[path] and existsOld(path) ~= false then return stop("damaged", path, nil, nil) end
+                lost[e] = true
             end
-            if e.revision == state.revision then previous = cfg end
+            if e == last and e.revision == state.revision then previous = cfg end
         end
+    end
+    -- 重建預設多記一版就輪掉一個備份槽；輪到的是最後一份好備份時不重建，那份是服主唯一的退路
+    if rebuild and newest and not last.rebuilt and state.revision + 1 - newest >= S.BACKUP_SLOTS then
+        local keep = string.sub(paths[newest % S.BACKUP_SLOTS + 1], #DIR + 1)
+        print(M.LOG .. S.CONFIG .. " is missing and " .. keep .. " is the only good backup left; copy it to config.json")
+        return stop("missing", S.CONFIG, nil, keep .. " is the only good backup left; copy it to config.json")
     end
     if fromOld then
         -- 不論在哪一根都要驗：上次轉存中斷留在新根的殘檔，不能被收據蓋章。兩根都沒有設定（首建失敗只留 state）由開服建預設。
-        if files[S.CONFIG] and not M.validate(M.jsonDecode(files[S.CONFIG]), ctx) then
-            print(M.LOG .. "check " .. (fromOld[S.CONFIG] and "Lua/" or M.STORAGE_ROOT) .. S.CONFIG .. " before migrating")
-            return nil
+        if files[S.CONFIG] then
+            local raw, err = M.jsonDecode(files[S.CONFIG])
+            local cfg, errors = M.validate(raw, ctx)
+            if not cfg then
+                print(M.LOG .. "check " .. (fromOld[S.CONFIG] and "Lua/" or M.STORAGE_ROOT) .. S.CONFIG .. " before migrating")
+                return stop("damaged", S.CONFIG, fromOld[S.CONFIG], err or errors and errors[1])
+            end
         end
         -- 要搬舊根設定時不能有待復原警告。0.5.2 每次開服都寫新根狀態，同名的舊根狀態已讀不到，只能看疊層這份。
         if fromOld[S.CONFIG] then
@@ -964,10 +1058,11 @@ local function loadFiles(scripts)
             if type(cur) ~= "boolean" or type(old) ~= "boolean" or getModStorage():exists(S.STATUS) ~= (cur or old)
                 or ((cur or old) and (not record(status) or type(status.ok) ~= "boolean" or status.recoveryPending)) then
                 print(M.LOG .. "unresolved config recovery; verify the original before migrating")
-                return nil
+                return stop("damaged", S.STATUS, not cur, "a failed save may have left config.json incomplete; check it first")
             end
         end
-        if not S.copyLegacy(DIR, paths, files, fromOld) then return nil end
+        local copied, code, path = S.copyLegacy(DIR, paths, files, fromOld)
+        if not copied then return stop(code, path, nil, nil) end
     end
     metadata[S.STATE], metadata[S.HISTORY], S.historyUnsaved = files[S.STATE], files[S.HISTORY], false
     return state, history, files[S.CONFIG], previous, rebuild
@@ -976,6 +1071,7 @@ end
 function S.init()
     if S.base then return end
     S.nextPoll = getTimestampMs() + S.POLL_MS
+    S.loadProblem = nil
     if bootBaseDist ~= VehicleZoneDistribution then bootBase, interruptedDefault = nil, nil end
     if not bootBase then
         addLowercaseAliases(VehicleZoneDistribution)
@@ -1002,7 +1098,7 @@ function S.init()
     S.state, S.history = state, history
     S.info = { catalog = catalog, scripts = scripts, sourceOf = {}, isNew = markSeen(S.state, scripts, getTimestampMs()) }
     for full, s in pairs(catalog) do S.info.sourceOf[full] = s.source end
-    S.cfg = M.defaultConfig()
+    S.cfg, S.fallback = M.defaultConfig(), true
     S.lastText = nil
     S.base = bootBase
     local ok, err = pcall(applyBoot, text, previous, rebuild)
@@ -1020,6 +1116,11 @@ function S.poll()
     if S.historyUnsaved and metadata[S.STATE] and not metadataMoved(S.HISTORY) and saveHistory() then S.pendingDropped = true end
     if S.pendingDropped then clearPending() end
     local text = S.readText(S.CONFIG)
+    -- 讀不到（打不開或不見了）時設定照舊，只讓面板看得到。和 ok／errors 分開記：讀回同一份壞檔時，原本的拒收不能一起消失
+    if (S.status.unreadable == true) ~= (text == nil) then
+        S.status.unreadable = text == nil or nil
+        S.saveStatus()
+    end
     if text == nil then return end
     if pendingRestore then
         local old = pendingRestore

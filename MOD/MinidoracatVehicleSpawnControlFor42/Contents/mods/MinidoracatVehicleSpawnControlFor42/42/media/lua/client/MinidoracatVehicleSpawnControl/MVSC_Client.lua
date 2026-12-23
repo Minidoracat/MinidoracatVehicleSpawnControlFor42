@@ -208,6 +208,7 @@ C.handlers = {
             accept(args)
         elseif args.status and C.data and args.revision == C.data.revision then
             C.data.status = args.status
+            C.data.history = args.history or C.data.history -- 要還原的備份剛發現缺了或壞了
             emit("status", args)
         end
         C.applying, editStart = nil, nil
@@ -237,7 +238,7 @@ C.handlers = {
             -- 通知只帶錯誤；警告（含「設定檔不見了」）還在，重新整理前先留著
             local st = C.data.status or {}
             C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {},
-                warnings = st.warnings, rebuilt = st.rebuilt, newVehicles = st.newVehicles }
+                warnings = st.warnings, rebuilt = st.rebuilt, fallback = st.fallback, newVehicles = st.newVehicles }
             emit("status", args)
         end
     end,
@@ -277,14 +278,13 @@ function C.checkTimeout()
 end
 
 -- 目前生效的修訂是怎麼來、何時套用的（回傳 source, at）。開服時設定沒變不會新增修訂，status 記的是較晚那次
--- 開服檢查，所以先從變更紀錄找這個修訂；找不到（紀錄被截掉）才退回 status
+-- 開服檢查，所以先看變更紀錄最後一筆；對不上（紀錄沒寫成）才退回 status。更早的同號紀錄是修訂倒退之前的，不是這一版
 function C.revisionOrigin()
     local d = C.data
     if not d then return nil, nil end
     local h = d.history or {}
-    for i = #h, 1, -1 do
-        if h[i].revision == d.revision then return h[i].source, h[i].at end
-    end
+    local last = h[#h]
+    if last and last.revision == d.revision then return last.source, last.at end
     local st = d.status or {}
     return st.source, st.checkedAt
 end
