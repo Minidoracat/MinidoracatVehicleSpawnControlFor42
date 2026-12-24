@@ -3129,6 +3129,16 @@ do
     check(M.UI.numInput(0.001) == "0.001" and M.UI.numInput(16) == "16" and tonumber(M.UI.numInput(0.004)) == 0.004
         and M.UI.numInput(0.0000001) == "0.0000001" and M.UI.numInput(1.1 * 100) == "110",
         "輸入框初值讀得回原值（不用 <0.01，極小正數不縮成 0，浮點誤差不顯示成一長串）")
+    do
+        local tmOrig = getTextManager
+        getTextManager = function() return { MeasureStringX = function(_, _, s) return #s end } end
+        local function wrapTip(s, w) return M.UI.wrapTip(s, w, "font") end
+        check(wrapTip("aa bb cc", 5) == "aa bb <LINE> cc" and wrapTip("aaaaaaaa", 5) == "aaaaa <LINE> aaa",
+            "提示框太寬就斷行，沒有空白的長字也斷")
+        check(wrapTip("aa bb", 5) == "aa bb" and wrapTip("aaaa <LINE> bbbb", 5) == "aaaa <LINE> bbbb",
+            "提示框放得下就不動，原本的分行照留、寬度逐段算")
+        getTextManager = tmOrig
+    end
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 5)
     check(not Cl.spawnsNothing("parkingstall") and Cl.spawnEstimateState("parkingstall") == "redirect",
         "清單空但明寫特殊車機率且有活特殊區時狀態為 redirect（不顯示完整 stallChance）")

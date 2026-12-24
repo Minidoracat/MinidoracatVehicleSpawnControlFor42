@@ -285,6 +285,15 @@ function U.wrap(s, w, font)
     return out
 end
 
+-- 提示框文字逐段（<LINE>）依寬度斷好；提示框自己不看畫面寬，也不斷沒有空白的中日文
+function U.wrapTip(s, w, font)
+    local out = {}
+    for part in string.gmatch(s .. "<LINE>", "(.-)<LINE>") do
+        for _, line in ipairs(U.wrap(part, w, font)) do out[#out + 1] = line end
+    end
+    return table.concat(out, " <LINE> ")
+end
+
 function U.fontH(font)
     return getTextManager():getFontHeight(font or UIFont.Small)
 end

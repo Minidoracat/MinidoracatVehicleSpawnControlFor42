@@ -1175,8 +1175,14 @@ function W.tip(owner, text)
         if not t:getIsVisible() then
             t:addToUIManager()
             t:setVisible(true)
+            t.mvscText = nil -- 字級或視窗可能改過，重算
         end
-        t.description = text
+        if t.mvscText ~= text then
+            t.mvscText = text
+            local font = ISToolTip.GetFont()
+            -- 原版換行寬＝maxLineWidth × 字高／15（ISToolTip.lua:193-195），大字級時比小視窗還寬，長句右邊會超出畫面
+            t.description = U.wrapTip(text, math.min(t.maxLineWidth * U.fontH(font) / 15, getCore():getScreenWidth() - 40), font)
+        end
         t:setDesiredPosition(getMouseX(), getMouseY() + 24)
     elseif t and t:getIsVisible() then
         t:setVisible(false)
