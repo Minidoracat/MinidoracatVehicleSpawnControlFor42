@@ -4136,13 +4136,19 @@ do
         near(t - 30 * DAY)
         near(t)
         T.save(t)
-        if reload == "enterFresh" then T.setEnabled(false, t) end -- 上次是關著的，進場前才開
-        local entering = reload == "enter" or reload == "enterFresh"
+        if reload == "enterFresh" or reload == "enterOff" then T.setEnabled(false, t) end -- 上次是關著的，進場前才開／進場後才開
+        local entering = reload == "enter" or reload == "enterFresh" or reload == "enterOff"
         if entering then T.dir, T.enabledAt, T.cells, R.on, R.cfgSeen = nil, nil, {}, false, nil end -- 單人進場：第一批區塊比第一個 tick 早，還沒讀檔
         if reload ~= "none" then
             for wx = 128, 132 do fire("LoadChunk", fchunk(wx, 129, true)) end
         end
-        if entering then T.init(); R.configure(S.cfg, getTimestamp()) end
+        if entering then
+            T.init()
+            S.cfg.respawn.enabled = reload ~= "enterOff"
+            R.configure(S.cfg, getTimestamp())
+            S.cfg.respawn.enabled = true
+            R.configure(S.cfg, getTimestamp())
+        end
         if reload == "restart" then advance(10000) end -- 10 秒內存檔；專用伺服器關服不觸發 OnSave
         if reload == "paused" then nowMs = nowMs + 10000; fire("OnTickEvenPaused") end -- 沒人在線就暫停，只剩這個事件
         if reload == "restart" or reload == "paused" then restart() end
@@ -4156,6 +4162,7 @@ do
     check(firstGenerated("enter") == 0, "單人進場時第一批剛生成的區塊（足跡檔還沒讀）：不補")
     LOTZONE.since = 500 -- 同一個引擎區域的別處 500 遊戲小時前有人看過，換算成 31 現實小時
     check(firstGenerated("enterFresh", 24) == 0, "上次關著、進場前才開補車，第一批剛生成的區塊：不補")
+    check(firstGenerated("enterOff", 24) == 10, "關著進場、之後才在面板開啟：進場那批照引擎的時間換算，不多等一個門檻")
     LOTZONE.since = worldAge - 1
     check(firstGenerated("paused") == 0, "剛生成完玩家就離線、伺服器暫停 10 秒後關服：不補")
     check(firstGenerated("reload") == 0, "引擎剛照原版生過車的格，同一次來訪卸下又載入：不補")

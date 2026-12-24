@@ -125,12 +125,13 @@ function T.setEnabled(on, now)
     if on and not T.enabledAt then
         T.enabledAt = now
         local born = {}
-        for key in pairs(T.refilled) do born[key] = now end -- 只會有單人進場那批剛生成的區塊（關閉時清空了）
+        for key in pairs(T.refilled) do born[key] = now end -- 只會有單人進場那批剛生成的區塊（關著進場就清空了）
         T.cells, T.refilled, T.marked = {}, born, {}
         T.save(now)
-    elseif not on and T.enabledAt then
-        T.enabledAt = nil
+    elseif not on then
         T.cells, T.refilled, T.marked = {}, {}, {}
+        if not T.enabledAt then return end
+        T.enabledAt = nil
         T.save(now)
     end
 end
