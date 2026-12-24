@@ -258,7 +258,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]Refill is on, but the parking lot is still empty?[/h3]
 [list]
 [*] It has not been empty long enough yet (7 days of real time by default), or it was already refilled on this visit. Being empty for much longer than that is fine; it still refills.
-[*] On a multiplayer server, an outdoor lot whose nearby buildings nobody looked into must be visited once after refill is turned on, then stay empty for the threshold. Version 0.6.1 and earlier forgot lots that stayed empty for more than one day past the threshold; after updating, forgotten lots also need one new visit.
+[*] On a multiplayer server, an outdoor lot whose nearby buildings nobody looked into must be visited once after refill is turned on, then stay empty for the threshold. Version 0.6.2 and earlier forgot lots that stayed empty for more than one day past the threshold; after updating, forgotten lots also need one new visit.
 [*] Refill brings back the vanilla average, not a car in every spot; cars already there count.
 [*] Cars are only added where no player can see; the area around you is already loaded when you walk up, so leave for a while and come back.
 [*] The panel's "Refill" page lists why spots were skipped last time (player too close, spot blocked, near a safehouse).
