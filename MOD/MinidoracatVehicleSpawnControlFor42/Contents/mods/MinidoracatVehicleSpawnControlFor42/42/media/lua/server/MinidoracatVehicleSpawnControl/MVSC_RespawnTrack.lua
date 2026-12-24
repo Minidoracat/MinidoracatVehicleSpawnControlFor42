@@ -3,6 +3,8 @@
 --   （系統時鐘的秒數，LuaManager.java:9223-9225）：關服、PauseEmpty 暫停的時間照算，和日長設定無關。
 --   每格三個時間：last＝最後一次有人、start＝這次來訪開始、prev＝這次來訪前最後一次有人；超過 GAP 秒沒人靠近就算來訪結束。
 --   補車只問 quietBefore：「這次有人來之前，這一格空了多久」。單人的區塊要玩家走近才載入，那時這格已記成現在，所以不能只看 last。
+--   只記有車位的格（T.lots，MVSC_Respawn 建好停車區索引時給），記了就一直留著：空多久都要認得出「有人去過」。原版 65,040 格裡只有
+--   約 2,400 格有車位，所以檔案大小由停車場數量決定，不會越長越大。
 --   紀錄只寫權威端 M.STORAGE_ROOT 下的 MinidoracatVehicleSpawnControl/respawn/<世界名>/tracker-a|b.txt（兩份輪流寫，檔頭檔尾帶代數，
 --   寫到一半當機就讀另一份）。不放全域 ModData：任何登入的玩家都能要走整張全域表（GlobalModDataRequestPacket.java:15,32、
 --   GlobalModData.java:171-205），這份紀錄等於全服玩家的行蹤。全域 ModData 只放隨機的世界識別碼，用來認出同名的另一個世界
@@ -25,8 +27,9 @@ T.MODDATA = "MinidoracatVehicleSpawnControl_Respawn"
 local HEADER = "# MinidoracatVehicleSpawnControl respawn tracker v1"
 
 T.cells, T.refilled, T.marked = {}, {}, {}
+T.lots = {}          -- [64×64 格鍵] = 真值：這一格有車位
 T.enabledAt = nil    -- 秒；nil＝沒在記（關閉中）
-T.keepSeconds = 168 * 3600
+T.keepSeconds = 168 * 3600 -- 門檻：補過的紀錄留這麼久
 T.gen = 0
 
 -- 足跡範圍可能跨過原點。拆鍵用 floor 的餘數；舊 Kahlua 的 % 對負數是負餘數。
@@ -61,7 +64,8 @@ function T.markAround(x, y, now)
     local C, R = T.CELL, T.NEAR
     for gx = math.floor((x - R) / C), math.floor((x + R) / C) do
         for gy = math.floor((y - R) / C), math.floor((y + R) / C) do
-            touch(T.key(gx, gy), now)
+            local key = T.key(gx, gy)
+            if T.lots[key] then touch(key, now) end
         end
     end
 end
@@ -81,21 +85,24 @@ function T.tick(now)
 end
 
 -- 這一格在「這次有人來」之前空了幾秒。fromEnable＝開啟後（或重新開啟後）還沒有紀錄，只能從開啟那刻算；
--- 補過的區塊從補的那刻重新計時，同一次來訪不會補第二次
+-- 補過（或引擎剛生過車）的區塊從那刻重新計時，同一次來訪不會補第二次。
+-- visited＝這次來訪之前有人來過；只看足跡，沒人去過的區塊評估過也會記成補過，不能當成有人去過
 function T.quietBefore(cellKey, chunkKey, now)
     local c = T.cells[cellKey]
     local here = c ~= nil and now - c.last <= T.GAP
     local visitStart = here and c.start or now
-    local before = 0
-    if c then before = here and (c.prev or 0) or c.last end
-    before = math.max(before, T.refilled[chunkKey] or 0)
+    local seen = 0
+    if c then seen = here and (c.prev or 0) or c.last end
+    local before = math.max(seen, T.refilled[chunkKey] or 0)
     local fromEnable = before < T.enabledAt
     if fromEnable then before = T.enabledAt end
-    return visitStart - before, fromEnable
+    return visitStart - before, fromEnable, seen > 0
 end
 
+-- 10 秒內存檔：專用伺服器關服不觸發 OnSave，等到下一次輪存前就重啟的話，這次補車會被忘掉、下次有人來又補一次
 function T.markRefilled(chunkKey, now)
     T.refilled[chunkKey] = now
+    T.savedAt = math.min(T.savedAt or 0, now - T.SAVE_EVERY + 10)
 end
 
 function T.count()
@@ -163,11 +170,14 @@ function T.save(now)
     local gen = string.format("%.0f", nextGen)
     local lines = { HEADER, "gen=" .. gen .. " world=" .. T.worldId .. string.format(" enabledAt=%.0f savedAt=%.0f worldAge=%.2f",
         T.enabledAt or 0, now, worldAge()) }
-    local cellCut, refillCut = now - T.keepSeconds - 86400, now - T.keepSeconds
+    local cut = now - T.keepSeconds
     local drop = {}
     for key, c in pairs(T.cells) do
-        if c.last < cellCut then drop[#drop + 1] = key
+        if not T.lots[key] then drop[#drop + 1] = key -- 舊版記的沒有車位的格
         else
+            -- 這次來訪已經和門檻一樣長：補過的紀錄下面會丟掉，來訪前空了多久也不能再算，否則同一次來訪會補第二次。
+            -- 足跡最多晚 T.REMARK 秒才更新，start 可能比補過的時間晚一點，所以多放一個 GAP
+            if c.start < cut + T.GAP then c.prev = c.start end
             local x = math.floor(key / 65536)
             lines[#lines + 1] = string.format("c %.0f %.0f %.0f %.0f %.0f", x, key - x * 65536, c.last, c.start, c.prev or 0)
         end
@@ -175,7 +185,7 @@ function T.save(now)
     for _, key in ipairs(drop) do T.cells[key] = nil end
     drop = {}
     for key, at in pairs(T.refilled) do
-        if at < refillCut then drop[#drop + 1] = key
+        if at < cut then drop[#drop + 1] = key
         else
             local x = math.floor(key / 65536)
             lines[#lines + 1] = string.format("r %.0f %.0f %.0f", x, key - x * 65536, at)

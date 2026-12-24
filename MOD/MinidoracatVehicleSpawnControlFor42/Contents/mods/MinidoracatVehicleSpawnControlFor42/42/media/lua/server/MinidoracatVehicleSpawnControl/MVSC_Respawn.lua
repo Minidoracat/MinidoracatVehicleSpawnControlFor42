@@ -30,7 +30,6 @@ R.zones = {}          -- [i] = { name, x, y, w, h, dir, face }
 R.byChunk = {}        -- [區塊鍵] = { 區號, x, y, 區號, x, y, ... }
 R.chunksOfBlock = {}  -- [64×64 格鍵] = { 區塊鍵, ... }
 R.queue = {}          -- [64×64 格鍵] = 進佇列的秒數
-R.fresh = {}          -- [區塊鍵] = 這次才第一次生成的時間（引擎剛生過車，不補）
 R.recent = {}
 R.justPlaced = {}     -- [車位格鍵] = 放車的秒數：單人區塊陸續載入時，同一格接連補兩次也算得到剛放的車
 R.placedTotal = 0
@@ -93,6 +92,7 @@ end
 
 function R.buildIndex()
     R.byChunk, R.chunksOfBlock = {}, {}
+    T.lots = R.chunksOfBlock
     local stalls = 0
     for zi, z in ipairs(R.zones) do
         z.dir = stallsOf(z, function(tx, ty)
@@ -460,18 +460,18 @@ function R.fillBlock(bk, now)
             if info then
                 local q = quiet[ck]
                 if not q then
-                    local secs, fromEnable = T.quietBefore(bk, ck, now)
-                    q = { secs = secs, fromEnable = fromEnable }
+                    local secs, fromEnable, visited = T.quietBefore(bk, ck, now)
+                    q = { secs = secs, fromEnable = fromEnable, visited = visited }
                     quiet[ck] = q
                 end
                 local secs = q.secs
                 if q.fromEnable and secs < need then secs = math.max(secs, info.estimate) end -- 開啟後還沒滿門檻：用引擎的遊戲時間換算
                 -- 時間到了的區塊一律記成補過，車位這次才第一次被看見也一樣：同一次來訪不會在玩家看過之後再補
-                local due = secs >= need and not R.fresh[ck]
+                local due = secs >= need
                 if due then evaluated[ck] = true end
                 -- 只算有人去過的車位：沒人去過的地方車不會少，補了只會比原本多。有人去過＝引擎記到有人看過這一區，
                 -- 或足跡在這次來訪之前就有紀錄（開啟後有人來過這一格 88 格內；多人戶外靠這一條）
-                if (info.visited or not q.fromEnable) and hasType[z.name] then
+                if (info.visited or q.visited) and hasType[z.name] then
                     sum = sum + R.stallChance(z.name)
                     local jp = R.justPlaced[T.key(tx, ty)]
                     local occupied = (jp ~= nil and now - jp < R.JUST_PLACED) or sq:isVehicleIntersecting()
@@ -532,13 +532,9 @@ function R.onLoadChunk(chunk)
     local ck = T.key(wx, wy)
     if not R.byChunk[ck] then return end
     local now = getTimestamp()
-    if chunk:isNewChunk() then
-        R.fresh[ck] = now -- 引擎剛照原版生過車
-    else
-        R.fresh[ck] = nil
-    end
+    if chunk:isNewChunk() then T.markRefilled(ck, now) end -- 引擎剛照原版生過車：當成剛補過，卸下重載或重啟後也不補
     local bk = T.key(math.floor(wx / 8), math.floor(wy / 8))
-    R.queue[bk] = R.queue[bk] or now
+    R.queue[bk] = now -- 卸下又載入時重新等：存檔車是跟著這一次載入讀回來的
 end
 
 -- 生成到身邊用：MP 記每個舊區塊（有存檔車要讀回）的載入時間，不管補車開不開
@@ -620,7 +616,7 @@ function R.configure(cfg, now)
         print(M.LOG .. "respawn: " .. (want and ("on, refill parking stalls left alone for " .. rc.unseenHours .. " real hours") or "off"))
     end
     R.on = want
-    T.setEnabled(want, now)
+    if want or rc.enabled ~= true then T.setEnabled(want, now) end -- 索引沒建成時只停補，不清掉足跡
     if not want then R.queue = {} end
 end
 

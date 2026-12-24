@@ -3716,10 +3716,13 @@ check(T.dir == "MinidoracatVehicleSpawnControl/respawn/harness_world/", "紀錄�
 local t0 = getTimestamp()
 T.setEnabled(true, t0)
 ME.px, ME.py = 10000, 10000
-T.tick(t0)
 local home = T.key(math.floor(10000 / 64), math.floor(10000 / 64))
-check(T.cells[home] and T.cells[home].last == t0 and T.count() == 16, "玩家附近 88 格內的 64×64 格記成現在，一次最多 16 格")
-check(T.cells[T.key(math.floor(10200 / 64), math.floor(10000 / 64))] == nil, "88 格外不記")
+local farLot = T.key(math.floor(10200 / 64), math.floor(10000 / 64))
+-- 只有這幾格有車位（平常由 R.buildIndex 給）；原點外的兩格給下面的跨原點存檔用
+T.lots = { [home] = true, [home + 1] = true, [farLot] = true, [T.key(-1, 250)] = true, [T.key(250, -1)] = true }
+T.tick(t0)
+check(T.cells[home] and T.cells[home].last == t0 and T.cells[home + 1] and T.count() == 2, "玩家附近 88 格內有車位的 64×64 格記成現在，沒有車位的不記")
+check(T.cells[farLot] == nil, "88 格外不記")
 local homeChunk = T.key(1250, 1250)
 ME.px = 20000
 T.tick(t0 + 61)
@@ -3738,6 +3741,11 @@ T.tick(t1 + 700)
 check(T.quietBefore(home, T.key(1251, 1250), t1 + 700 + H) == 400 + H, "最後一次有人是 1 小時多前（已離開）：只空了 1 小時多，不到門檻")
 local q2, fe2 = T.quietBefore(T.key(1, 1), T.key(8, 8), t1)
 check(fe2 == true and q2 == t1 - t0, "開啟後沒人去過的格子：只能從開啟那刻算")
+T.markRefilled(T.key(8, 8), t1)
+local _, _, seen1 = T.quietBefore(T.key(1, 1), T.key(8, 8), t1 + H)
+local _, _, seen2 = T.quietBefore(home, homeChunk, t1 + 700 + H)
+check(seen1 == false and seen2 == true, "評估過（記成補過）不等於有人去過：只看足跡")
+T.refilled[T.key(8, 8)] = nil
 
 print("情境二十六：紀錄只寫伺服器本機檔，兩份輪流寫，寫到一半讀另一份")
 T.save(t1 + 800)
@@ -3906,7 +3914,7 @@ advance(16000)
 check(#PLACED == target, "同一次來訪重新載入區塊不會再補")
 local function resetLot()
     PLACED, OCC, T.refilled = {}, {}, {}
-    R.fresh, R.justPlaced = {}, {}
+    R.justPlaced = {}
     R.window = { start = getTimestamp(), placed = 0, blocks = 0, near = 0, blocked = 0, protected = 0, rejected = 0 }
 end
 do
@@ -3996,7 +4004,7 @@ R.fillBlock(LOT_BLOCK, getTimestamp()) -- 同一次來訪，區塊又排進佇�
 check(#PLACED == 0, "這次來訪才第一次看見的區：同一次來訪再載入也不補")
 LOTZONE.since = 500
 resetLot()
-for wx = 128, 132 do R.fresh[T.key(wx, 129)] = getTimestamp() end
+for wx = 128, 132 do fire("LoadChunk", fchunk(wx, 129, true)) end
 R.fillBlock(LOT_BLOCK, getTimestamp())
 check(#PLACED == 0, "這次才第一次生成的區塊交給引擎，不補")
 resetLot()
@@ -4016,6 +4024,7 @@ check(#PLACED == 10, "引擎記錄 3000 遊戲小時前有人（約現實 187 �
 worldAge = 1000
 LOTZONE.since = 500
 do
+    T.markAround(1045, 1120, getTimestamp())
     T.save(getTimestamp())
     local a, b, since, cells = T.dir .. "tracker-a.txt", T.dir .. "tracker-b.txt", T.enabledAt, T.count()
     local keepA, keepB = FS[a], FS[b]
@@ -4032,6 +4041,150 @@ do
     M.ServerNet.handlers.restore(ME, { revision = S.status.rebuilt.restore })
     advance(1000)
     check(cells > 0 and R.on and T.enabledAt == since and T.count() == cells, "還原後補車接著原本的足跡")
+end
+print("情境二十八（續）：有人去過的停車場，空滿門檻後不管多久都補")
+do
+    local DAY = 24 * H
+    nowMs = nowMs + 100 * DAY * 1000 -- 假時鐘從 0 附近起算，下面要用到「40 天前」
+    VehicleZoneDistribution.parkingstall.spawnRate = 99 -- 每格 100%：補滿 10 台
+    local keepHours, keepEnabled, keepCells = S.cfg.respawn.unseenHours, T.enabledAt, T.cells
+    local function threshold(hours)
+        S.cfg.respawn.unseenHours, T.keepSeconds = hours, hours * H
+    end
+    -- 重啟：只留得下存過檔的東西
+    local function restart()
+        T.dir, T.enabledAt, T.cells, T.refilled = nil, nil, {}, {}
+        T.init()
+    end
+    local function near(now) T.markAround(1045, 1120, now) end -- 88 格內、但離停車位夠遠
+    -- 第 0 天開啟補車、有人來過（visited），之後每天存檔一次，第 days 天重啟後有人回來；回傳補了幾台
+    local function comeBack(hours, days, visited, later)
+        resetLot()
+        threshold(hours)
+        local t = getTimestamp()
+        T.enabledAt, T.cells = t, {}
+        if visited then near(t + 60) end
+        for d = 1, math.floor(days) do T.save(t + d * DAY) end
+        if later then threshold(later) end
+        local back = t + 60 + math.floor(days * DAY)
+        T.save(back - 1)
+        restart()
+        near(back)
+        R.fillBlock(LOT_BLOCK, back + 15)
+        return #PLACED, back
+    end
+    local EXTRA = { 0.5, 0.99, 1.01, 7, 30, 90 } -- 比門檻多空了幾天
+    for _, hours in ipairs({ 72, 168 }) do
+        local seen = { outdoor = "", indoor = "", never = "" }
+        for _, extra in ipairs(EXTRA) do
+            for kind in pairs(seen) do
+                LOTZONE.since = kind == "indoor" and 500 or worldAge - 1 -- 多人伺服器只有看過室內才有引擎紀錄
+                seen[kind] = seen[kind] .. " " .. comeBack(hours, hours / 24 + extra, kind ~= "never")
+            end
+        end
+        LOTZONE.since = worldAge - 1
+        check(seen.outdoor == " 10 10 10 10 10 10", "門檻 " .. hours .. " 小時、戶外有人去過：多空 0.5～90 天都補滿 10 台（" .. seen.outdoor .. " ）")
+        check(seen.indoor == " 10 10 10 10 10 10", "門檻 " .. hours .. " 小時、有室內紀錄：照舊都補（" .. seen.indoor .. " ）")
+        check(seen.never == " 0 0 0 0 0 0", "門檻 " .. hours .. " 小時、從來沒人去過：都不補（" .. seen.never .. " ）")
+        check(comeBack(hours, hours / 24 - 0.1, true) == 0, "門檻 " .. hours .. " 小時：差 0.1 天還沒滿就不補")
+    end
+    check(comeBack(72, 5, true, 168) == 0 and comeBack(72, 30, true, 168) == 10, "空著的期間門檻改大：空 5 天不補、空 30 天補")
+    check(comeBack(168, 5, true, 72) == 10 and comeBack(168, 2, true, 72) == 0, "空著的期間門檻改小：空 5 天就補、空 2 天不補")
+
+    -- 補過之後一直有人在，待得比門檻還久
+    local _, back = comeBack(72, 30, true)
+    for h = 0, 80 * 6 do near(back + h * 600) end
+    T.save(back + 80 * H)
+    PLACED, OCC, R.justPlaced = {}, {}, {} -- 車都被開走，區塊卸下又載入
+    R.fillBlock(LOT_BLOCK, back + 80 * H + 20)
+    check(#PLACED == 0, "同一次來訪待了 80 小時（門檻 72）：不補第二次")
+    for h = 80 * 6, 80 * 6 + 1 do near(back + h * 600) end
+    near(back + 80 * H + 600 + 73 * H)
+    R.fillBlock(LOT_BLOCK, back + 80 * H + 600 + 73 * H + 15)
+    check(#PLACED == 10, "離開後再空滿門檻：照常補")
+    resetLot()
+    local at = getTimestamp()
+    T.enabledAt = at - 40 * DAY
+    T.cells = { [LOT_BLOCK] = { last = at, start = at - 72 * H + 20, prev = at - 30 * DAY } }
+    T.refilled[T.key(129, 129)] = at - 72 * H - 20
+    T.save(at)
+    R.fillBlock(LOT_BLOCK, at + 15)
+    check(#PLACED == 0, "足跡比補車晚更新 40 秒：補過的紀錄到期那一刻也不補第二次")
+
+    -- 30 天前只從旁邊經過（足跡記了、那一格沒載入）；這次才第一次生成
+    local function firstGenerated(reload)
+        resetLot()
+        threshold(72)
+        local t = getTimestamp()
+        T.enabledAt, T.cells = t - 40 * DAY, {}
+        near(t - 30 * DAY)
+        near(t)
+        for wx = 128, 132 do fire("LoadChunk", fchunk(wx, 129, true)) end
+        if reload == "restart" then
+            advance(12000) -- 補車後 10 秒內存檔；專用伺服器關服不觸發 OnSave
+            restart()
+        end
+        for wx = 128, 132 do fire("LoadChunk", fchunk(wx, 129)) end
+        local now = getTimestamp()
+        near(now)
+        R.fillBlock(LOT_BLOCK, now + 20)
+        return #PLACED
+    end
+    check(firstGenerated("reload") == 0, "引擎剛照原版生過車的格，同一次來訪卸下又載入：不補")
+    check(firstGenerated("restart") == 0, "引擎剛照原版生過車的格，馬上重啟再回來：不補")
+
+    -- 補完馬上重啟，沒有 OnSave
+    resetLot()
+    local n = getTimestamp()
+    T.enabledAt, T.cells = n - 40 * DAY, {}
+    near(n - 30 * DAY)
+    near(n)
+    T.save(n)
+    R.fillBlock(LOT_BLOCK, n)
+    check(#PLACED == 10, "30 天沒人的停車場：剛輪存完就補滿")
+    advance(12000)
+    PLACED, OCC, R.justPlaced = {}, {}, {}
+    restart()
+    near(getTimestamp())
+    R.fillBlock(LOT_BLOCK, getTimestamp() + 20)
+    check(#PLACED == 0, "補完 12 秒後重啟：補過的紀錄已經存檔，不會再補一次")
+
+    -- 舊版的檔案：沒有車位的格讀進來、下次存檔丟掉；新檔每一行舊版都讀得懂（舊版遇到不認得的行會整份判壞、停止補車）
+    T.cells[T.key(300, 300)] = { last = n, start = n }
+    T.save(n + 60)
+    local text = FS[T.dir .. (T.gen % 2 == 0 and "tracker-a.txt" or "tracker-b.txt")]
+    local cells, bad = 0, 0
+    for line in string.gmatch(text, "[^\n]+") do
+        if string.find(line, "^c %-?%d+ %-?%d+ %d+ %d+ %d+$") then cells = cells + 1
+        elseif not string.find(line, "^r %-?%d+ %-?%d+ %d+$") and not string.find(line, "^# MinidoracatVehicleSpawnControl respawn tracker v1$")
+            and not string.find(line, "^gen=%d+ world=%S+ enabledAt=%d+ savedAt=%d+ worldAge=[%d%.]+$") and line ~= "end gen=" .. T.gen then bad = bad + 1 end
+    end
+    check(T.cells[T.key(300, 300)] == nil and cells == T.count() and bad == 0, "沒有車位的格存檔時丟掉，格式和舊版相同")
+
+    -- 索引這次開服沒建成
+    local count, since = T.count(), T.enabledAt
+    R.indexOk = false
+    R.configure(S.cfg, n)
+    check(R.on == false and T.enabledAt == since and T.count() == count and count > 0, "停車區索引沒建成：只停補，不清足跡")
+    R.indexOk = true
+    R.configure(S.cfg, n)
+
+    -- 卸下又載入：存檔車是跟著第二次載入才讀回來的
+    resetLot()
+    R.queue = {}
+    T.enabledAt = getTimestamp() - 40 * DAY
+    T.cells[LOT_BLOCK] = { last = getTimestamp() - 30 * DAY, start = getTimestamp() - 30 * DAY }
+    fire("LoadChunk", fchunk(129, 129))
+    advance(10000)
+    fire("LoadChunk", fchunk(129, 129))
+    advance(10000)
+    check(#PLACED == 0, "10 秒內卸下又載入：從第二次載入重新等 15 秒")
+    advance(6000)
+    check(#PLACED > 0, "第二次載入滿 15 秒後才補")
+    R.queue = {}
+    threshold(keepHours)
+    T.enabledAt, T.cells, LOTZONE.since = keepEnabled, keepCells, 500
+    resetLot()
 end
 VehicleZoneDistribution.parkingstall.spawnRate = nil
 writeConfig({})
