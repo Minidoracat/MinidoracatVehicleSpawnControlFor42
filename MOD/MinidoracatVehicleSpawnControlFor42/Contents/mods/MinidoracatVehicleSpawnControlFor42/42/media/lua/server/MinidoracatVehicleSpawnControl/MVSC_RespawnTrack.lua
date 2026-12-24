@@ -28,7 +28,7 @@ local HEADER = "# MinidoracatVehicleSpawnControl respawn tracker v1"
 
 T.cells, T.refilled, T.marked = {}, {}, {}
 T.lots = {}          -- [64×64 格鍵] = 真值：這一格有車位
-T.lotsPartial = false -- 真＝有停車區沒能登記進索引，不在 T.lots 的格也可能有車位
+T.lotsPartial = false -- 真＝有停車區沒能登記進索引，不在 T.lots 的格也可能有車位：已有的紀錄照記、不丟
 T.pending = false    -- 真＝有補過的紀錄還沒寫進檔案
 T.enabledAt = nil    -- 秒；nil＝沒在記（關閉中）
 T.gen = 0
@@ -66,7 +66,7 @@ function T.markAround(x, y, now)
     for gx = math.floor((x - R) / C), math.floor((x + R) / C) do
         for gy = math.floor((y - R) / C), math.floor((y + R) / C) do
             local key = T.key(gx, gy)
-            if T.lots[key] then touch(key, now) end
+            if T.lots[key] or (T.lotsPartial and T.cells[key]) then touch(key, now) end
         end
     end
 end
@@ -124,7 +124,9 @@ end
 function T.setEnabled(on, now)
     if on and not T.enabledAt then
         T.enabledAt = now
-        T.cells, T.refilled, T.marked = {}, {}, {}
+        local born = {}
+        for key in pairs(T.refilled) do born[key] = now end -- 只會有單人進場那批剛生成的區塊（關閉時清空了）
+        T.cells, T.refilled, T.marked = {}, born, {}
         T.save(now)
     elseif not on and T.enabledAt then
         T.enabledAt = nil

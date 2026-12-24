@@ -65,6 +65,8 @@ function R.installZoneIndex()
         if zone then
             local ok, err = pcall(indexZone, name, kind, x, y, z, w, h, props, zone)
             if not ok then R.indexError = tostring(err) end
+        elseif kind == "Vehicle" or kind == "ParkingStall" then -- 引擎登記時出錯（例如 Direction 寫錯）：只記進引擎 log，不回傳
+            R.indexError = "the game rejected the zone at " .. tostring(x) .. "," .. tostring(y)
         end
         return zone
     end
@@ -660,7 +662,8 @@ Events.LoadChunk.Add(R.noteLoaded)
 Events.OnTick.Add(onTick)
 -- 沒人在線時伺服器暫停（PauseEmpty），不再觸發 OnTick：最後一位玩家離線前的補車在這裡寫進檔案
 Events.OnTickEvenPaused.Add(function()
+    if not (R.on and T.pending) then return end
     local now = getTimestamp()
-    if R.on and T.pending and now - T.savedAt >= T.SAVE_EVERY then T.save(now) end
+    if now - T.savedAt >= T.SAVE_EVERY then T.save(now) end
 end)
 Events.OnSave.Add(function() if R.on then T.save(getTimestamp()) end end)

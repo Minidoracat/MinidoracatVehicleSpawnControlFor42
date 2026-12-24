@@ -3615,6 +3615,7 @@ SafeHouse = { getSafehouseList = function() return javaList(SAFEHOUSES) end }
 IsoWorld = { class = {} }
 __classmetatables = { [IsoWorld.class] = { __index = { registerVehiclesZone = function(_, _, kind, _, _, _, _, _, props)
     if kind ~= "Vehicle" and kind ~= "ParkingStall" then return nil end
+    if props and rawget(props, "Direction") == "North" then return end -- IsoDirections.valueOf 拋例外，MethodCaller 只記 log
     return { isFaceDirection = function() return props ~= nil and props.FaceDirection == true end }
 end } } }
 for _, sc in ipairs(SCRIPTS) do
@@ -4127,19 +4128,21 @@ do
     check(#PLACED == 0, "足跡比補車晚更新 40 秒：補過的紀錄到期那一刻也不補第二次")
 
     -- 30 天前只從旁邊經過（足跡記了、那一格沒載入）；這次才第一次生成
-    local function firstGenerated(reload)
+    local function firstGenerated(reload, hours)
         resetLot()
-        threshold(72)
+        threshold(hours or 72)
         local t = getTimestamp()
         T.enabledAt, T.cells = t - 40 * DAY, {}
         near(t - 30 * DAY)
         near(t)
         T.save(t)
-        if reload == "enter" then T.dir, T.enabledAt, T.cells, R.on = nil, nil, {}, false end -- 單人進場：第一批區塊比第一個 tick 早，還沒讀檔
+        if reload == "enterFresh" then T.setEnabled(false, t) end -- 上次是關著的，進場前才開
+        local entering = reload == "enter" or reload == "enterFresh"
+        if entering then T.dir, T.enabledAt, T.cells, R.on, R.cfgSeen = nil, nil, {}, false, nil end -- 單人進場：第一批區塊比第一個 tick 早，還沒讀檔
         if reload ~= "none" then
             for wx = 128, 132 do fire("LoadChunk", fchunk(wx, 129, true)) end
         end
-        if reload == "enter" then T.init(); R.on = true end
+        if entering then T.init(); R.configure(S.cfg, getTimestamp()) end
         if reload == "restart" then advance(10000) end -- 10 秒內存檔；專用伺服器關服不觸發 OnSave
         if reload == "paused" then nowMs = nowMs + 10000; fire("OnTickEvenPaused") end -- 沒人在線就暫停，只剩這個事件
         if reload == "restart" or reload == "paused" then restart() end
@@ -4151,6 +4154,9 @@ do
     end
     check(firstGenerated("none") == 10, "對照：同樣的足跡、沒有重新生成，會補滿")
     check(firstGenerated("enter") == 0, "單人進場時第一批剛生成的區塊（足跡檔還沒讀）：不補")
+    LOTZONE.since = 500 -- 同一個引擎區域的別處 500 遊戲小時前有人看過，換算成 31 現實小時
+    check(firstGenerated("enterFresh", 24) == 0, "上次關著、進場前才開補車，第一批剛生成的區塊：不補")
+    LOTZONE.since = worldAge - 1
     check(firstGenerated("paused") == 0, "剛生成完玩家就離線、伺服器暫停 10 秒後關服：不補")
     check(firstGenerated("reload") == 0, "引擎剛照原版生過車的格，同一次來訪卸下又載入：不補")
     check(firstGenerated("restart") == 0, "引擎剛照原版生過車的格，馬上重啟再回來：不補")
@@ -4202,7 +4208,13 @@ do
     T.save(n + 61)
     T.save(n + 62)
     check(R.indexError and R.indexOk and T.cells[lost] ~= nil, "有停車區登記失敗：其他照補，足跡全部留著")
+    T.markAround(78 * 64 + 30, 78 * 64 + 30, n + 5000)
+    check(T.cells[lost].last == n + 5000 and T.cells[T.key(77, 77)] == nil, "登記失敗的停車區：已有的足跡照樣更新，不新增別的格")
     R.indexError = nil
+    reg(W0, "parkingstall", "ParkingStall", 5000, 5000, 0, 9, 5, { Direction = "North" })
+    check(R.indexError ~= nil, "引擎沒收下停車區（Direction 寫錯）：也算登記失敗")
+    R.indexError = nil
+    reg(W0, "Forest", "Forest", 400, 400, 0, 9, 5, nil)
     fire("OnLoadedMapZones")
     T.save(n + 63)
     check(T.cells[lost] == nil and T.count() > 0, "索引完整時才丟沒有車位的格")
