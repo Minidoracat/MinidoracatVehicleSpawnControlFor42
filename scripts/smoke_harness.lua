@@ -2100,6 +2100,7 @@ do
         local halfway = M.copy(FS)
         reboot()
         check(not S.base and same(halfway) and problem().code == "missing", "接續重建要停下時，還沒開始搬舊資料夾的檔")
+        check(string.find(problem().detail or "", "Lua/" .. slotOf(3), 1, true), "唯一的備份還在舊資料夾：提示寫出是舊資料夾那份")
         finishMove()
 
         -- 設定檔不見又缺備份
@@ -2183,6 +2184,9 @@ do
         kept = only({ [3] = full[slotOf(3)], [4] = defaultText })
         reboot()
         check(not S.base and same(kept), "別份備份只是預設：不能代替服主改過的那份")
+        only({ [3] = full[slotOf(3)], [12] = defaultText })
+        reboot()
+        check(S.base and S.state.revision == 12 and rawget(FS, slotOf(3)) == full[slotOf(3)], "不見的那版本來就是預設：不加修訂、蓋不到舊備份，照常開服")
         put(full)
         FS[S.CONFIG] = nil
         for i = 5, 12 do FS[slotOf(i)] = nil end
@@ -2615,7 +2619,7 @@ do
         advance(61000)
         check(not Cl.data.status.unreadable and Cl.data.status.ok and shown % 2 == 0 and Cl.data.revision == rev, "放回同一份：開著的面板馬上恢復")
     end
-    check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66 and not Cl.stale and not Cl.loading, "這兩個通知不動草稿、不重抓資料")
+    check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66 and not Cl.stale and not Cl.loading, "這兩個通知不動草稿")
     -- 草稿已經過期時也看得到
     local newer = M.jsonDecode(text)
     newer.sources = { [M.VANILLA] = { multiplier = 3 } }
@@ -2659,6 +2663,16 @@ do
     Cl.discard()
     Cl.handlers.changed({ ok = false, source = "file", revision = Cl.data.revision - 1, errors = { "old" }, unreadable = true })
     check(Cl.data.status.ok and not Cl.data.status.unreadable, "較舊修訂的通知晚到：不蓋掉現況")
+    FS[S.CONFIG] = nil
+    advance(61000)
+    Cl.handlers.changed({ ok = false, source = "file", revision = Cl.data.revision, errors = { "cannot read state.json" }, unreadable = true })
+    check(Cl.data.status.unreadable and #Cl.data.status.errors == 1, "設定檔不見時又有套用被拒：兩件事都看得到")
+    FS[S.CONFIG] = text
+    advance(61000)
+    -- 不見又放回來的兩個通知倒序到
+    Cl.handlers.changed({ ok = true, source = "read", revision = Cl.data.revision })
+    Cl.handlers.changed({ ok = true, source = "read", revision = Cl.data.revision, unreadable = true })
+    check(not Cl.data.status.unreadable, "兩個通知倒序到：以伺服器現況為準")
     -- 只是讀不讀得到變了：不重送錯誤明細（可能大到封包放不下，被縮成沒有內容的一份）
     local notified, realNotify = nil, S.notify
     S.notify = function(ok, source, errors) notified = { source = source, errors = errors } realNotify(ok, source, errors) end

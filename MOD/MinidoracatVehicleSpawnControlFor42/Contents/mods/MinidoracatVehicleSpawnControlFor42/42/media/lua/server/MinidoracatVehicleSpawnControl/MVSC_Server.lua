@@ -1044,13 +1044,13 @@ local function loadFiles(scripts)
         end
     end
     -- 重建多記一版會蓋掉 nextPath。別份都代替不了它就是服主唯一的退路，先停下；看檔案本身，寫完讀回失敗的那版紀錄裡沒有槽號。
-    -- 重建過又刪一次時不加修訂，蓋不到
-    if rebuild and last and not last.rebuilt then
+    -- 最後一版的備份還能用就不必擋：它是預設時不加修訂、蓋不到，不是預設時它就是退路。重建過又刪一次也不加修訂（S.applyText 的 unchanged）
+    if rebuild and last and not last.rebuilt and not previous then
         local cfg, good = checkBackup(files[nextPath], ctx)
         if worth(nextPath, cfg, good) > others then
             print(M.LOG .. S.CONFIG .. " is missing and rebuilding it would overwrite " .. nextPath .. ", the only backup left")
             if unread[nextPath] then return stop("unreadable", nextPath, nil, "config.json is missing, and this is the only backup left") end
-            return stop("missing", S.CONFIG, nil, string.sub(nextPath, #DIR + 1) .. " is the only good backup left; copy it to config.json"
+            return stop("missing", S.CONFIG, nil, (fromOld and fromOld[nextPath] and "Lua/" .. nextPath or string.sub(nextPath, #DIR + 1)) .. " is the only good backup left; copy it to config.json"
                 .. (cfg and "" or " and correct the errors shown afterwards"))
         end
     end
