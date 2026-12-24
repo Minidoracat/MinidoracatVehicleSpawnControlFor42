@@ -228,8 +228,8 @@ C.handlers = {
         end
         if args.revision and args.revision < C.data.revision then return end -- 晚到的舊通知
         local st = C.data.status
-        if st.unreadable ~= args.unreadable then
-            -- 設定檔不見了或放回來。通知、快照與套用回覆都沒有先後保證：先換標記，再重抓一次，以伺服器現況為準（草稿會保留）
+        if args.source == "read" or st.unreadable ~= args.unreadable then
+            -- 設定檔不見了或放回來。通知、快照與套用回覆都沒有先後保證：先換標記，再一律重抓，以伺服器現況為準（草稿會保留）
             st.unreadable = args.unreadable
             emit("status", args)
             if C.applying then C.applying.recheck = true else C.request() end

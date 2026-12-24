@@ -2673,6 +2673,14 @@ do
     Cl.handlers.changed({ ok = true, source = "read", revision = Cl.data.revision })
     Cl.handlers.changed({ ok = true, source = "read", revision = Cl.data.revision, unreadable = true })
     check(not Cl.data.status.unreadable, "兩個通知倒序到：以伺服器現況為準")
+    -- 倒序的兩個通知中間夾一份較早的快照：每個通知和當下的標記都相同，仍要再確認
+    FS[S.CONFIG] = nil
+    advance(61000)
+    Cl.data.status.unreadable = nil
+    Cl.handlers.changed({ ok = true, source = "read", revision = Cl.data.revision })
+    check(Cl.data.status.unreadable, "通知和手上的標記相同時也再確認一次")
+    FS[S.CONFIG] = text
+    advance(61000)
     -- 只是讀不讀得到變了：不重送錯誤明細（可能大到封包放不下，被縮成沒有內容的一份）
     local notified, realNotify = nil, S.notify
     S.notify = function(ok, source, errors) notified = { source = source, errors = errors } realNotify(ok, source, errors) end
