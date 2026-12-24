@@ -2092,6 +2092,14 @@ do
             return realWriter(q, c, a)
         end, reboot)
         check(not S.base and problem().code == "migrate" and problem().file == "backups/config-8.json", "搬檔案時寫不進去：指出沒搬成功的檔")
+        -- 上次重建寫到一半，唯一的備份還在舊資料夾：先停下，不搬也不寫收據
+        for k in pairs(legacy) do legacy[k] = nil end
+        legacy[slotOf(3)] = full[slotOf(3)]
+        put({ [S.STATE] = full[S.STATE], [S.HISTORY] = full[S.HISTORY], [DIR .. "rebuilding.txt"] = "12\n",
+            [S.CONFIG] = M.jsonEncode(M.defaultConfig(), true) .. "\n" })
+        local halfway = M.copy(FS)
+        reboot()
+        check(not S.base and same(halfway) and problem().code == "missing", "接續重建要停下時，還沒開始搬舊資料夾的檔")
         finishMove()
 
         -- 設定檔不見又缺備份
@@ -2163,6 +2171,18 @@ do
         kept = only({ [12] = full[slotOf(12)] }, { [S.CONFIG] = "", [DIR .. "rebuilding.txt"] = "12\n" })
         hiding(DIR .. "rebuilding.txt", reboot)
         check(not S.base and same(kept) and problem().code == "unreadable" and problem().file == "rebuilding.txt", "重建的進度記號讀不到：指出是哪一個檔")
+        -- 寫完備份但讀回失敗的那版不記槽號，檔案卻可能是完整的
+        kept = only({ [3] = full[slotOf(3)] }, { [S.HISTORY] = string.gsub(full[S.HISTORY], '"slot":%s*4', '"slotless": 4') })
+        check(kept[S.HISTORY] ~= full[S.HISTORY], "（前提）第 3 版沒有槽號")
+        reboot()
+        check(not S.base and same(kept) and string.find(problem().detail or "", "backups/config-4.json", 1, true), "紀錄沒記到的備份檔：重建會蓋掉它，也停下")
+        -- 只剩的那份就是預設：重建不會少掉任何東西，停下反而解不開（照提示複製回去仍像沒寫完的重建）
+        only({ [3] = defaultText }, { [S.CONFIG] = "", [DIR .. "rebuilding.txt"] = "12\n" })
+        reboot()
+        check(S.base and S.state.revision == 13 and S.status.rebuilt ~= nil, "只剩的備份就是預設：照常接續重建")
+        kept = only({ [3] = full[slotOf(3)], [4] = defaultText })
+        reboot()
+        check(not S.base and same(kept), "別份備份只是預設：不能代替服主改過的那份")
         put(full)
         FS[S.CONFIG] = nil
         for i = 5, 12 do FS[slotOf(i)] = nil end
@@ -2596,12 +2616,59 @@ do
         check(not Cl.data.status.unreadable and Cl.data.status.ok and shown % 2 == 0 and Cl.data.revision == rev, "放回同一份：開著的面板馬上恢復")
     end
     check(Cl.weightOf("parkingstall", "Base.CarNormal") == 66 and not Cl.stale and not Cl.loading, "這兩個通知不動草稿、不重抓資料")
+    -- 草稿已經過期時也看得到
+    local newer = M.jsonDecode(text)
+    newer.sources = { [M.VANILLA] = { multiplier = 3 } }
+    writeConfig(newer)
+    advance(61000)
+    text = FS[S.CONFIG]
+    FS[S.CONFIG] = nil
+    advance(61000)
+    check(Cl.stale == S.state.revision and Cl.data.status.unreadable, "草稿過期時設定檔不見：照樣看得到")
+    FS[S.CONFIG] = text
+    advance(61000)
+    check(Cl.stale == S.state.revision and not Cl.data.status.unreadable, "草稿過期時放回來：照樣恢復")
     Cl.discard()
+    -- 回覆沒有先後保證：變化之前組好的快照或失敗回覆晚到，不能把提示洗掉
+    local realDone, realResult = Cl.handlers.done, Cl.handlers.applyResult
+    Cl.handlers.done = function(a)
+        Cl.handlers.done = realDone
+        FS[S.CONFIG] = nil
+        advance(61000)
+        realDone(a)
+    end
+    Cl.request()
+    check(Cl.data.status.unreadable and not Cl.loading, "快照在路上時設定檔不見：以後來的為準")
+    FS[S.CONFIG] = text
+    advance(61000)
+    rev = S.state.revision
+    Cl.setWeight("parkingstall", "Base.CarNormal", 67)
+    Cl.handlers.applyResult = function(a)
+        Cl.handlers.applyResult = realResult
+        FS[S.CONFIG] = nil
+        advance(61000)
+        realResult(a)
+    end
+    local realWriter = getFileWriter
+    getFileWriter = function(q, c, a) if q ~= S.CONFIG then return realWriter(q, c, a) end end
+    Cl.apply(nil)
+    getFileWriter = realWriter
+    check(S.state.revision == rev and Cl.data.status.unreadable, "套用失敗的回覆晚到：不把設定檔不見的提示洗掉")
+    FS[S.CONFIG] = text
+    advance(61000)
+    Cl.discard()
+    Cl.handlers.changed({ ok = false, source = "file", revision = Cl.data.revision - 1, errors = { "old" }, unreadable = true })
+    check(Cl.data.status.ok and not Cl.data.status.unreadable, "較舊修訂的通知晚到：不蓋掉現況")
+    -- 只是讀不讀得到變了：不重送錯誤明細（可能大到封包放不下，被縮成沒有內容的一份）
+    local notified, realNotify = nil, S.notify
+    S.notify = function(ok, source, errors) notified = { source = source, errors = errors } realNotify(ok, source, errors) end
     FS[S.CONFIG] = "{ broken"
     advance(61000)
     FS[S.CONFIG] = nil
     advance(61000)
     check(Cl.data.status.unreadable and not Cl.data.status.ok and #Cl.data.status.errors > 0, "壞檔又不見：拒收的錯誤還在，另外標讀不到")
+    check(notified and notified.source == "read" and notified.errors == nil, "這個通知不帶錯誤明細")
+    S.notify = realNotify
     FS[S.CONFIG] = text
     advance(61000)
     check(Cl.data.status.ok and not Cl.data.status.unreadable, "放回好檔：兩個標記都消失")

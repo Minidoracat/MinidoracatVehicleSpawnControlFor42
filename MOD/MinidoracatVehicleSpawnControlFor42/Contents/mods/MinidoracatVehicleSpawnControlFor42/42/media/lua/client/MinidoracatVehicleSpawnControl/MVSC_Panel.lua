@@ -27,8 +27,9 @@ end
 -- 第一條錯誤；JSON 與數值錯誤只寫行號或欄位，補上檔名
 local function firstError(st)
     local e = (st.errors or {})[1]
-    if e and not string.find(e, ".json", 1, true) then e = "config.json: " .. e end
-    return e and string.sub(e, 1, 200) -- 可能帶著設定檔裡的長名稱，底部列每幀都要量寬
+    if not e then return nil end
+    e = string.sub(e, 1, 200) -- 可能帶著設定檔裡的長名稱，底部列每幀都要量寬
+    return string.find(e, ".json", 1, true) and e or "config.json: " .. e
 end
 
 -- ---------------------------------------------------------------- 設定檔同步
@@ -722,9 +723,10 @@ function Hist:render()
     -- 頂部一行：目前使用修訂＋備份上限與說明
     local fallback = (C.data.status or {}).fallback
     local curText = fallback and T("ConfigFallback", nil, nil, nil, nil) or T("HistoryCurrentRev", tostring(C.data.revision), nil, nil, nil)
-    curText = U.fit(curText, self.width - 60, UIFont.Small)
-    local curW = tm:MeasureStringX(UIFont.Small, curText)
-    U.text(self, curText, 2, 2, fallback and "errorText" or "text", UIFont.Small)
+    local curFit = U.fit(curText, self.width - 60, UIFont.Small)
+    local curW = tm:MeasureStringX(UIFont.Small, curFit)
+    U.text(self, curFit, 2, 2, fallback and "errorText" or "text", UIFont.Small)
+    if overSelf and curFit ~= curText and my >= 0 and my < L.topH and mx < 2 + curW then tip = curText end
     local noteText = T("HistoryTopNote", tostring(self:backupSlots()), nil, nil, nil)
     local noteX = curW + 14
     local noteFit = U.fit(noteText, math.max(40, self.width - noteX - 4), UIFont.Small)
@@ -768,11 +770,12 @@ function Hist:render()
     end
 
     local footText, footToken = T("RestoreNeedsClean", nil, nil, nil, nil), "textMuted"
-    if C.hasChanges() then
+    if e and e.lost then
+        footText, footToken = T("HistoryLost", nil, nil, nil, nil), "text"
+    elseif C.hasChanges() then
         footToken = "text"
-    elseif e and not self:hasBackup(e) and (e.lost or not self:isActive(e)) then
-        if e.lost then footText, footToken = T("HistoryLost", nil, nil, nil, nil), "text"
-        else footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil) end
+    elseif e and not self:isActive(e) and not self:hasBackup(e) then
+        footText = T("HistoryBackupExpired", tostring(self:backupSlots()), nil, nil, nil)
     end
     local fx = rx
     if W.icon(self, "warning", fx, L.rFootY + math.floor((fh - 16) / 2), 16, footToken) then fx = fx + 22 end
@@ -1151,7 +1154,8 @@ function P:prerender()
             token, icon = "errorText", "close"
             if st.fallback or st.unreadable then text = configProblem(st)
             else text = T("BarFileError", tostring(C.data.revision), U.sourceLabel(st.source), U.ago(st.checkedAt), nil) end -- 描述那次失敗的檢查
-            if st.ok == false and firstError(st) then text = text .. " | " .. firstError(st) end
+            local err = st.ok == false and firstError(st)
+            if err then text = text .. " | " .. err end
         elseif st.rebuilt then text, token, icon = T("SyncRebuilt", nil, nil, nil, nil), "warning", "warning"
         else
             local src, at = C.revisionOrigin()

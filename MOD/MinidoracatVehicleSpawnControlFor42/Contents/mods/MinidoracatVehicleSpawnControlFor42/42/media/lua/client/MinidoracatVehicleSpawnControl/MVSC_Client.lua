@@ -211,19 +211,29 @@ C.handlers = {
             C.data.history = args.history or C.data.history -- 要還原的備份剛發現缺了或壞了
             emit("status", args)
         end
+        local recheck = C.applying and C.applying.recheck
         C.applying, editStart = nil, nil
         if args.stale then seen(args.revision) end
         syncStale()
         emit("applyResult", args)
-        if args.ok or (not args.stale and C.stale and not C.loading) then C.request() end
+        if args.ok or recheck or (not args.stale and C.stale and not C.loading) then C.request() end
     end,
     changed = function(args)
         if not C.data then
-            if args.ok and C.loading and args.revision > (C.latest or 0) then
-                seen(args.revision)
+            if C.loading and (args.source == "read" or (args.ok and args.revision > (C.latest or 0))) then
+                if args.ok then seen(args.revision) end
                 C.request()
             end
             return
+        end
+        if args.revision and args.revision < C.data.revision then return end -- 晚到的舊通知
+        local st = C.data.status
+        if st.unreadable ~= args.unreadable then
+            -- 設定檔不見了或放回來：設定沒變，只換這個標記。在路上的快照與套用回覆可能是變化之前的，重抓一次
+            st.unreadable = args.unreadable
+            emit("status", args)
+            if C.applying then C.applying.recheck = true end
+            if C.loading then C.request() end
         end
         if args.ok then seen(args.revision) end
         if args.ok and args.revision > C.data.revision then
@@ -232,16 +242,12 @@ C.handlers = {
             if C.applying then return end
             if C.hasChanges() then emit("stale", args)
             else C.request() end
-        elseif args.ok and args.source == "file" and C.data.status and not C.data.status.ok and not C.applying then
+        elseif args.ok and args.source == "file" and not st.ok and not C.applying then
             C.request() -- 寫壞又改回重建的預設，修訂不變：重抓狀態讓錯誤消失，草稿會保留
         elseif not args.ok and args.source == "file" then
             -- 通知只帶錯誤；警告（含「設定檔不見了」）還在，重新整理前先留著
-            local st = C.data.status or {}
-            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {}, unreadable = args.unreadable,
+            C.data.status = { ok = false, source = "file", revision = C.data.revision, errors = args.errors or {},
                 warnings = st.warnings, rebuilt = st.rebuilt, fallback = st.fallback, newVehicles = st.newVehicles }
-            emit("status", args)
-        elseif C.data.status and C.data.status.unreadable ~= args.unreadable then
-            C.data.status.unreadable = args.unreadable -- 設定檔不見或放回來：設定沒變，不必重抓
             emit("status", args)
         end
     end,
