@@ -3132,11 +3132,9 @@ do
     do
         local tmOrig = getTextManager
         getTextManager = function() return { MeasureStringX = function(_, _, s) return #s end } end
-        local function wrapTip(s, w) return M.UI.wrapTip(s, w, "font") end
-        check(wrapTip("aa bb cc", 5) == "aa bb <LINE> cc" and wrapTip("aaaaaaaa", 5) == "aaaaa <LINE> aaa",
-            "提示框太寬就斷行，沒有空白的長字也斷")
-        check(wrapTip("aa bb", 5) == "aa bb" and wrapTip("aaaa <LINE> bbbb", 5) == "aaaa <LINE> bbbb",
-            "提示框放得下就不動，原本的分行照留、寬度逐段算")
+        check(M.UI.breakWords("aa bbbbbbbbbbbbbbbb", 7, "font") == "aa bbbbbbb bbbbbbb bb", "提示框：比畫面寬的字先斷開")
+        check(M.UI.breakWords("aaaa bbbb <LINE>  <LINE> cc\ndd", 7, "font") == "aaaa bbbb <LINE>  <LINE> cc\ndd",
+            "提示框：其餘原樣不動，分行與空行照留")
         getTextManager = tmOrig
     end
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 5)
