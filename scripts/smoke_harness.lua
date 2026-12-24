@@ -3129,6 +3129,14 @@ do
     check(M.UI.numInput(0.001) == "0.001" and M.UI.numInput(16) == "16" and tonumber(M.UI.numInput(0.004)) == 0.004
         and M.UI.numInput(0.0000001) == "0.0000001" and M.UI.numInput(1.1 * 100) == "110",
         "輸入框初值讀得回原值（不用 <0.01，極小正數不縮成 0，浮點誤差不顯示成一長串）")
+    do
+        local tmOrig = getTextManager
+        getTextManager = function() return { MeasureStringX = function(_, _, s) return #s end } end
+        check(M.UI.breakWords("aa bbbbbbbbbbbbbbbb", 7, "font") == "aa bbbbbbb bbbbbbb bb", "提示框：比畫面寬的字先斷開")
+        check(M.UI.breakWords("aaaa bbbb <LINE>  <LINE> cc\ndd", 7, "font") == "aaaa bbbb <LINE>  <LINE> cc\ndd",
+            "提示框：其餘原樣不動，分行與空行照留")
+        getTextManager = tmOrig
+    end
     Cl.setParam("parkingstall", "chanceToSpawnSpecial", 5)
     check(not Cl.spawnsNothing("parkingstall") and Cl.spawnEstimateState("parkingstall") == "redirect",
         "清單空但明寫特殊車機率且有活特殊區時狀態為 redirect（不顯示完整 stallChance）")

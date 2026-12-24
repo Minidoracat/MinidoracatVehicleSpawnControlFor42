@@ -53,6 +53,19 @@ function W.badge(el, text, x, y, token, icon)
     return tw + 16 + iw
 end
 
+-- 提示框不超出畫面：原版換行寬＝maxLineWidth × 字高／15，不看畫面寬（ISToolTip.lua:193-195），大字級配小視窗時長句右邊會被切掉。
+-- 呼叫前 description 要是原文；斷好的結果在文字、寬度、字型沒變時重用
+local function fitTip(t, limit)
+    local font = ISToolTip.GetFont()
+    local w = getCore():getScreenWidth() - 40
+    t.maxLineWidth = math.min(limit, w * 15 / U.fontH(font))
+    if t.mvscText ~= t.description or t.mvscWidth ~= w or t.mvscFont ~= font then
+        t.mvscText, t.mvscWidth, t.mvscFont = t.description, w, font
+        t.mvscBroken = U.breakWords(t.description, w, font)
+    end
+    t.description = t.mvscBroken
+end
+
 -- ---------------------------------------------------------------- 按鈕
 -- style: "primary"（琥珀填色，每個視圖一顆）｜"secondary"（well＋框）｜"ghost"（無框，懸停出底）｜"danger"（紅框紅字，只給破壞性操作）
 --        "value"（數值框：well 底＋細框）｜"chip"（pill 形，active 用琥珀框字）
@@ -168,6 +181,12 @@ function Button:render()
         self.tooltip = self.hint
     end
     self:updateTooltip()
+end
+
+function Button:updateTooltip()
+    ISButton.updateTooltip(self)
+    local t = self.tooltipUI
+    if t and t:getIsVisible() then fitTip(t, t.maxLineWidth) end
 end
 
 -- 停用時取消按住中的按壓：原版放開時才檢查 enable（ISButton.lua:42-53），停用期間按下、恢復後放開仍會觸發
@@ -485,6 +504,11 @@ function W.list(parent, x, y, w, h, rowH, drawFn, target, onClick)
         local top = y + list:getYScroll()
         if top >= list.height or top + item.height <= 0 then return y + item.height end
         return drawFn(list, y, item)
+    end
+    l.updateTooltip = function(list)
+        ISScrollingListBox.updateTooltip(list)
+        local t = list.tooltipUI
+        if t and t:getIsVisible() then fitTip(t, 1000) end
     end
     if target then l:setOnMouseDownFunction(target, onClick) end
     parent:addChild(l)
@@ -1166,7 +1190,6 @@ function W.tip(owner, text)
             t:initialise()
             t:setOwner(owner)
             t:setAlwaysOnTop(true)
-            t.maxLineWidth = 1000
             -- 新建的 Java 元件預設可見（ISUIElement:getIsVisible 會先 instantiate，ISUIElement.lua:676-681）：
             -- 不先關掉，下面就不會 addToUIManager，第一次滑過時提示不出現
             t:setVisible(false)
@@ -1177,6 +1200,7 @@ function W.tip(owner, text)
             t:setVisible(true)
         end
         t.description = text
+        fitTip(t, 1000)
         t:setDesiredPosition(getMouseX(), getMouseY() + 24)
     elseif t and t:getIsVisible() then
         t:setVisible(false)

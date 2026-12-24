@@ -285,6 +285,11 @@ function U.wrap(s, w, font)
     return out
 end
 
+-- 比 w 還寬的字（整句沒有空白的中日文）用空白斷開，其餘原樣：提示框只在空白處換行
+function U.breakWords(s, w, font)
+    return (string.gsub(s, "%S+", function(word) return table.concat(U.wrap(word, w, font), " ") end))
+end
+
 function U.fontH(font)
     return getTextManager():getFontHeight(font or UIFont.Small)
 end
