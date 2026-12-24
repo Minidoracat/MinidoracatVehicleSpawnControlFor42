@@ -28,8 +28,9 @@ local HEADER = "# MinidoracatVehicleSpawnControl respawn tracker v1"
 
 T.cells, T.refilled, T.marked = {}, {}, {}
 T.lots = {}          -- [64×64 格鍵] = 真值：這一格有車位
+T.lotsPartial = false -- 真＝有停車區沒能登記進索引，不在 T.lots 的格也可能有車位
+T.pending = false    -- 真＝有補過的紀錄還沒寫進檔案
 T.enabledAt = nil    -- 秒；nil＝沒在記（關閉中）
-T.keepSeconds = 168 * 3600 -- 門檻：補過的紀錄留這麼久
 T.gen = 0
 
 -- 足跡範圍可能跨過原點。拆鍵用 floor 的餘數；舊 Kahlua 的 % 對負數是負餘數。
@@ -84,6 +85,13 @@ function T.tick(now)
     end
 end
 
+-- 這次有人來之前，這一格最後一次有人的時間；0＝沒有紀錄
+local function seenBefore(c, now)
+    if not c then return 0 end
+    if now - c.last <= T.GAP then return c.prev or 0 end
+    return c.last
+end
+
 -- 這一格在「這次有人來」之前空了幾秒。fromEnable＝開啟後（或重新開啟後）還沒有紀錄，只能從開啟那刻算；
 -- 補過（或引擎剛生過車）的區塊從那刻重新計時，同一次來訪不會補第二次。
 -- visited＝這次來訪之前有人來過；只看足跡，沒人去過的區塊評估過也會記成補過，不能當成有人去過
@@ -91,8 +99,7 @@ function T.quietBefore(cellKey, chunkKey, now)
     local c = T.cells[cellKey]
     local here = c ~= nil and now - c.last <= T.GAP
     local visitStart = here and c.start or now
-    local seen = 0
-    if c then seen = here and (c.prev or 0) or c.last end
+    local seen = seenBefore(c, now)
     local before = math.max(seen, T.refilled[chunkKey] or 0)
     local fromEnable = before < T.enabledAt
     if fromEnable then before = T.enabledAt end
@@ -103,6 +110,7 @@ end
 function T.markRefilled(chunkKey, now)
     T.refilled[chunkKey] = now
     T.savedAt = math.min(T.savedAt or 0, now - T.SAVE_EVERY + 10)
+    T.pending = true
 end
 
 function T.count()
@@ -170,14 +178,10 @@ function T.save(now)
     local gen = string.format("%.0f", nextGen)
     local lines = { HEADER, "gen=" .. gen .. " world=" .. T.worldId .. string.format(" enabledAt=%.0f savedAt=%.0f worldAge=%.2f",
         T.enabledAt or 0, now, worldAge()) }
-    local cut = now - T.keepSeconds
     local drop = {}
     for key, c in pairs(T.cells) do
-        if not T.lots[key] then drop[#drop + 1] = key -- 舊版記的沒有車位的格
+        if not T.lots[key] and not T.lotsPartial then drop[#drop + 1] = key -- 舊版記的沒有車位的格
         else
-            -- 這次來訪已經和門檻一樣長：補過的紀錄下面會丟掉，來訪前空了多久也不能再算，否則同一次來訪會補第二次。
-            -- 足跡最多晚 T.REMARK 秒才更新，start 可能比補過的時間晚一點，所以多放一個 GAP
-            if c.start < cut + T.GAP then c.prev = c.start end
             local x = math.floor(key / 65536)
             lines[#lines + 1] = string.format("c %.0f %.0f %.0f %.0f %.0f", x, key - x * 65536, c.last, c.start, c.prev or 0)
         end
@@ -185,10 +189,12 @@ function T.save(now)
     for _, key in ipairs(drop) do T.cells[key] = nil end
     drop = {}
     for key, at in pairs(T.refilled) do
-        if at < cut then drop[#drop + 1] = key
+        local x = math.floor(key / 65536)
+        local y = key - x * 65536
+        -- 之後又有人來過、走了：quietBefore 只會看更晚的足跡，這筆用不到了。不能照門檻丟：同一次來訪待得比門檻久時還要靠它擋第二次
+        if at <= seenBefore(T.cells[T.key(math.floor(x / 8), math.floor(y / 8))], now) then drop[#drop + 1] = key
         else
-            local x = math.floor(key / 65536)
-            lines[#lines + 1] = string.format("r %.0f %.0f %.0f", x, key - x * 65536, at)
+            lines[#lines + 1] = string.format("r %.0f %.0f %.0f", x, y, at)
         end
     end
     for _, key in ipairs(drop) do T.refilled[key] = nil end
@@ -203,7 +209,7 @@ function T.save(now)
     local path = T.dir .. (nextGen % 2 == 0 and "tracker-a.txt" or "tracker-b.txt")
     local text = table.concat(lines, "\n")
     if S.writeText(path, text) and S.verifyFooter(path, #text - #footer - 1, footer) then
-        T.gen = nextGen
+        T.gen, T.pending = nextGen, false
     else
         print(M.LOG .. "respawn: failed to verify " .. path .. "; keeping previous generation")
     end
@@ -246,6 +252,7 @@ function T.init()
         print(M.LOG .. string.format("respawn: world ran %.1f game hours without tracking, starting fresh", gap))
         return
     end
+    for key, at in pairs(T.refilled) do best.refilled[key] = at end -- 單人進場那批新區塊比讀檔早
     T.enabledAt, T.cells, T.refilled = best.enabledAt, best.cells, best.refilled
     print(M.LOG .. "respawn: tracker loaded " .. best.cellCount .. " cells, " .. best.refillCount .. " refilled chunks ("
         .. file .. ", gen " .. best.gen .. ")")

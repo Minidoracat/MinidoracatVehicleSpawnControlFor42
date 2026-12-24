@@ -148,7 +148,7 @@ Vanilla only spawns vehicles the first time an area generates; after that, an em
 [*] [b]Right after turning it on[/b]: recording starts at that moment; places without enough record yet use the game's own "last seen" game time, converted with the day length, so lots long left alone can be refilled on day one. On a multiplayer server the game only records that time when a player sees inside a building, so an outdoor lot whose nearby buildings nobody looked into has no record: it is refilled only after someone visits it once with refill on and then nobody comes near for the threshold. Turning refill off clears the record, and turning it back on starts over.
 [*] [b]Player footprints stay on the server[/b]: the record lives in a folder on the server and players cannot request it; the panel only shows totals (vehicles added since the server started, where the latest refills were, why spots were skipped last time).
 [*] [b]Checking that it works[/b]: the panel's totals are also in the respawn section of status.json, updated every 10 minutes; the server log prints one line per refilled block, "respawn: +count at x,y zone (block target T, had H)", plus a total every 10 minutes when anything was added or skipped.
-[*] [b]Server load[/b]: blocks are checked only when players load a place with vehicle spots, at most one block per tick; player positions are read once a second and the record is saved every 5 minutes and after each refill. It only covers places with vehicle spots, so it does not keep growing over time.
+[*] [b]Server load[/b]: blocks are checked only when players load a place with vehicle spots, at most one block per tick; player positions are read once a second and the record is saved every 5 minutes, plus once within 10 seconds after a place with vehicle spots was checked or newly generated. It only covers places with vehicle spots, so it does not keep growing over time.
 [/list]
 === ⚙️ Permissions
 [list]
@@ -258,7 +258,7 @@ Hover over the folder in the Config file tab to see the full path. Use the dedic
 [h3]Refill is on, but the parking lot is still empty?[/h3]
 [list]
 [*] It has not been empty long enough yet (7 days of real time by default), or it was already refilled on this visit. Being empty for much longer than that is fine; it still refills.
-[*] On a multiplayer server, an outdoor lot must be visited once after refill is turned on, then stay empty for the threshold. Version 0.6.1 and earlier forgot lots that stayed empty too long; after updating, those also need one new visit.
+[*] On a multiplayer server, an outdoor lot whose nearby buildings nobody looked into must be visited once after refill is turned on, then stay empty for the threshold. Version 0.6.1 and earlier forgot lots that stayed empty for more than one day past the threshold; after updating, forgotten lots also need one new visit.
 [*] Refill brings back the vanilla average, not a car in every spot; cars already there count.
 [*] Cars are only added where no player can see; the area around you is already loaded when you walk up, so leave for a while and come back.
 [*] The panel's "Refill" page lists why spots were skipped last time (player too close, spot blocked, near a safehouse).

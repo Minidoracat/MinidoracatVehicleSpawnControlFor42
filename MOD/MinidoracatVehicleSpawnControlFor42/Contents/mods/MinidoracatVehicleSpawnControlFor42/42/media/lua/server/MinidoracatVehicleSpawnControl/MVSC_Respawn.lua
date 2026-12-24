@@ -92,7 +92,7 @@ end
 
 function R.buildIndex()
     R.byChunk, R.chunksOfBlock = {}, {}
-    T.lots = R.chunksOfBlock
+    T.lots, T.lotsPartial = R.chunksOfBlock, R.indexError ~= nil
     local stalls = 0
     for zi, z in ipairs(R.zones) do
         z.dir = stallsOf(z, function(tx, ty)
@@ -116,7 +116,8 @@ function R.buildIndex()
     R.stallCount = stalls
     R.indexOk = R.installed == true and stalls > 0
     if R.indexOk then
-        print(M.LOG .. "respawn: indexed " .. #R.zones .. " parking zones (" .. stalls .. " stalls)")
+        print(M.LOG .. "respawn: indexed " .. #R.zones .. " parking zones (" .. stalls .. " stalls)"
+            .. (R.indexError and "; some zones failed: " .. R.indexError or ""))
     else
         print(M.LOG .. "respawn: zone index NOT installed (" .. tostring(R.indexError or (R.installed and "no zones registered"
             or "IsoWorld method table not found")) .. "), respawn stays off")
@@ -525,7 +526,7 @@ local function chunkOrigin(chunk)
 end
 
 function R.onLoadChunk(chunk)
-    if not R.on then return end
+    if not R.on and T.dir then return end -- 還沒讀足跡檔：單人進場那批區塊比第一個 tick 早，新生成的要先記下來
     local ox, oy = chunkOrigin(chunk)
     if not ox then return end
     local wx, wy = math.floor(ox / 8), math.floor(oy / 8)
@@ -533,6 +534,7 @@ function R.onLoadChunk(chunk)
     if not R.byChunk[ck] then return end
     local now = getTimestamp()
     if chunk:isNewChunk() then T.markRefilled(ck, now) end -- 引擎剛照原版生過車：當成剛補過，卸下重載或重啟後也不補
+    if not R.on then return end
     local bk = T.key(math.floor(wx / 8), math.floor(wy / 8))
     R.queue[bk] = now -- 卸下又載入時重新等：存檔車是跟著這一次載入讀回來的
 end
@@ -610,7 +612,6 @@ function R.configure(cfg, now)
     R.cfgSeen = cfg
     typeNames, scriptKeys = nil, {} -- 套用會 VehicleType.Reset()，型別物件全部換新
     local rc = cfg and cfg.respawn or M.RESPAWN_DEFAULTS
-    T.keepSeconds = rc.unseenHours * 3600
     local want = rc.enabled == true and R.indexOk == true
     if want ~= (R.on == true) then
         print(M.LOG .. "respawn: " .. (want and ("on, refill parking stalls left alone for " .. rc.unseenHours .. " real hours") or "off"))
@@ -657,4 +658,9 @@ Events.OnLoadedMapZones.Add(R.buildIndex)
 Events.LoadChunk.Add(R.onLoadChunk)
 Events.LoadChunk.Add(R.noteLoaded)
 Events.OnTick.Add(onTick)
+-- 沒人在線時伺服器暫停（PauseEmpty），不再觸發 OnTick：最後一位玩家離線前的補車在這裡寫進檔案
+Events.OnTickEvenPaused.Add(function()
+    local now = getTimestamp()
+    if R.on and T.pending and now - T.savedAt >= T.SAVE_EVERY then T.save(now) end
+end)
 Events.OnSave.Add(function() if R.on then T.save(getTimestamp()) end end)
