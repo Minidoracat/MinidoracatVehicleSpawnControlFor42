@@ -56,6 +56,14 @@ Vehicle Spawn Control lets server admins (or singleplayer players) decide how ma
 [*] [b]No special cars available[/b]: when all special zones are empty, the chance of a special car is locked at 0%. Your previous setting takes effect again as soon as a special zone has a vehicle to pick.
 [*] [b]Spawn paint[/b]: which paint job a vehicle uses when it spawns in a zone is set with skins in config.json (see "config.json fields"); the panel can't change it.
 [/list]
+[h3]Resetting one zone[/h3]
+[list]
+[*] [b]How[/b]: on the Zones tab, pick the zone, press "Reset this zone…" at the top right and confirm. It only takes effect after you apply it with "Review and apply (N)" at the bottom.
+[*] [b]What it clears[/b]: every change made to this zone, including all its odds, vehicle condition, vehicle weights and any paint jobs set for it in config.json. Vehicles added to the zone are taken out, and original ones that were removed come back.
+[*] [b]What it leaves alone[/b]: other zones, plus the pack multipliers, per-vehicle multipliers and vehicles disabled in every zone on the Vehicles tab, which still affect this zone. If the button can't be pressed, this zone has no changes of its own.
+[*] [b]Only a few vehicles[/b]: select them in the zone's vehicle table and press "Reset selected"; this only resets their weights in this zone.
+[*] [b]All settings back to an earlier revision[/b]: see "History & restore".
+[/list]
 [h3]How weights work[/h3]
 [list]
 [*] [b]Effective weight[/b] = zone weight × vehicle multiplier × source multiplier.
